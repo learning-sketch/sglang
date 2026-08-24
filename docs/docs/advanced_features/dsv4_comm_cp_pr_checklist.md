@@ -1,7 +1,7 @@
 # DeepSeek-V4 Communication & Context Parallelism PR 核对清单
 
 > 来源：[#33636](https://github.com/sgl-project/sglang/issues/33636) 分类 *Communication & context parallelism*  
-> 状态抓取时间（UTC）：2026-08-08 08:08  
+> 状态抓取时间（UTC）：2026-08-24 07:00（相对 2026-08-08 清单的增量刷新）  
 > 仓库：`sgl-project/sglang`  
 > 用途：在另一个代码树/分支上逐项核对「做了没有」；**已合入 upstream main 的单独标注**；**有性能收益的 PR 用 🚀 重点标注**。  
 > **当前关注点：PD 的 D（Decode）节点吞吐 + 显存/KV 容量**（见下方「D 节点视角」）。
@@ -18,6 +18,54 @@
 | 🛠 正确性/产品 | 不以性能数字为目标（修 bug / 功能入口） |
 | 🅳 D节点相关 | 直接作用于 PD Decode worker / decode-only 路径的吞吐或显存 |
 
+## 2026-08-24 框架层增量（相对 08-08）
+
+只收 **runtime / scheduler / 通信 / 显存池 / PD-PP-CP / CUDA graph** 这类框架改动；kernel 微调和 AMD/NPU 后端移植不进本表。对照 [#33636](https://github.com/sgl-project/sglang/issues/33636) 2026-08-19 勾选。
+
+### 已合入 main
+
+| PR | 标记 | 一句话 | 合入 |
+|---|---|---|---|
+| [#30700](https://github.com/sgl-project/sglang/pull/30700) FlashInfer 纯 AR | 🅳🚀 | 非 fused TP allreduce 走 FlashInfer MNNVL；decode 每层都吃得到 | 08-11 |
+| [#31700](https://github.com/sgl-project/sglang/pull/31700) DP-attn gather | 🅳🛠 | `dp_gather_partial` 把 attn-TP replica 当 partial；TBO 正确性前提 | 08-11 |
+| [#29070](https://github.com/sgl-project/sglang/pull/29070) BCG prefill alt stream | 🔧 | BCG prefill 开 alt stream | 08-11 |
+| [#34816](https://github.com/sgl-project/sglang/pull/34816) DSpark WAR read-done | 🅳🚀 | verify 路径提前发 WAR 读完成事件，修 overlap 回退 | 08-14 |
+| [#30531](https://github.com/sgl-project/sglang/pull/30531) skip-topk 不建 indexer KV | 📦 | shared 层不再占 indexer cache 槽 | 08-17 |
+| [#34926](https://github.com/sgl-project/sglang/pull/34926) 清 DSV4 废弃 env | 🔧 | 环境变量收口，跟 runtime context 方向一致 | 08-17 |
+| [#35084](https://github.com/sgl-project/sglang/pull/35084) DCP 去掉 prefill nonzero 同步 | 🔧 | prefix 行改 stride 切片，每步少一次 scheduler device sync | 08-18 |
+| [#34890](https://github.com/sgl-project/sglang/pull/34890) draft-extend SWA write loc 外提 | 🅳🚀 | 每层 graph 内 translate → 每步 graph 外一次 | 08-18 |
+| [#35214](https://github.com/sgl-project/sglang/pull/35214) mHC post-pre fusion 默认开 | 🚀 | 默认打开已合入的 FlashInfer mHC fusion | 08-18 |
+| [#35224](https://github.com/sgl-project/sglang/pull/35224) 低延迟 recipe 开 PD | 🛠 | cookbook 低延迟路径补 PD | 08-18 |
+| [#35919](https://github.com/sgl-project/sglang/pull/35919) / [#35918](https://github.com/sgl-project/sglang/pull/35918) MXFP4 / W4A4 默认 | 🔧 | FP4 默认 FlashInfer MXFP4；补 W4A4 MegaMoE flag | 08-21/22 |
+| [#35905](https://github.com/sgl-project/sglang/pull/35905)–[#35910](https://github.com/sgl-project/sglang/pull/35910) config bags | 🔧 | `ServerArgs` 改为 resolve-once，结果写进 config bags（#35917 是 CI 车辆，不并） | 08-23 |
+
+顺带合入、但不算框架主线：[#34277](https://github.com/sgl-project/sglang/pull/34277) TMA UE8M0、[#33857](https://github.com/sgl-project/sglang/pull/33857) skip trivial indexer logits、[#32755](https://github.com/sgl-project/sglang/pull/32755) indexer occupancy、[#26671](https://github.com/sgl-project/sglang/pull/26671) C128 epilogue、[#25855](https://github.com/sgl-project/sglang/pull/25855) `paged_mqa_metadata`、[#32327](https://github.com/sgl-project/sglang/pull/32327) Q8KV8 sparse prefill。[#29525](https://github.com/sgl-project/sglang/pull/29525) DeepEPv2 08-19 合入后被 [#35568](https://github.com/sgl-project/sglang/pull/35568) 当天 revert。
+
+### 仍待评审 / 未合（框架向）
+
+| 优先级 | PR | 状态 | 为什么算框架层 |
+|---|---|---|---|
+| P0 | [#34515](https://github.com/sgl-project/sglang/pull/34515) 去 scheduler 同步、开 overlap | ❌ OPEN（持续拆子 PR） | HiCache / allocator / PD transfer / MegaMoE SM reserve；agent 负载主路径 |
+| P0 | [#35710](https://github.com/sgl-project/sglang/pull/35710) decode 调度去 sync | ❌ OPEN | PD D 节点两次 forward 之间约 4ms bubble；去掉 schedule_stream 上的 `cudaStreamSynchronize` |
+| P0 | [#35947](https://github.com/sgl-project/sglang/pull/35947) DFLASH target-prefill WAR | ❌ OPEN | 从 #34515 拆出；#34816 的 prefill 对偶 |
+| P0 | [#30497](https://github.com/sgl-project/sglang/pull/30497) online C128 MTP overlap | ❌ OPEN | decode/MTP 重叠调度；#33636 仍高优 |
+| P0 | [#30416](https://github.com/sgl-project/sglang/pull/30416) DCP | ❌ OPEN / draft | D 侧 KV 切分 |
+| P0 | [#31097](https://github.com/sgl-project/sglang/pull/31097) + [#35837](https://github.com/sgl-project/sglang/pull/35837) decode radix @ PD | ❌ OPEN | 解 DSV4 decode radix 禁令；#35837 是 CUDA 精简版 |
+| P0 | [#30371](https://github.com/sgl-project/sglang/pull/30371) SWA pool 按 storage page | ❌ OPEN | 小改大容量 |
+| P1 | [#33834](https://github.com/sgl-project/sglang/pull/33834) decode TBO × DeepEP | ❌ OPEN | D 上 TBO 的 DeepEP 后端 |
+| P1 | [#33250](https://github.com/sgl-project/sglang/pull/33250) / [#33217](https://github.com/sgl-project/sglang/pull/33217) non-EP TBO | ❌ OPEN | #31700 已合，这两条还卡着 |
+| P1 | [#32771](https://github.com/sgl-project/sglang/pull/32771) IndexCache × PD/CP/HiCache | ❌ OPEN | **启动期拒绝 `pp_size>1`** |
+| P1 | [#32281](https://github.com/sgl-project/sglang/pull/32281) DSpark × PP | ❌ OPEN | PP 下开 DSpark |
+| P1 | [#35766](https://github.com/sgl-project/sglang/pull/35766) idle DP rank 不用 MAX_LEN BCG | ❌ OPEN | 空 rank 假 EXTEND 会搅 MoE logits |
+| P1 | [#35494](https://github.com/sgl-project/sglang/pull/35494) C4 state 按 request 隔离 | ❌ OPEN | unified_kv 前缀共享会串 C4 状态；叠在 #30315 上 |
+| P1 | [#30338](https://github.com/sgl-project/sglang/pull/30338) mixed-chunk 拆 decode attn | ❌ OPEN | 更偏 colocated mixed-chunk |
+| P2 | [#31713](https://github.com/sgl-project/sglang/pull/31713) SWA recompute | ❌ OPEN | 偏 cache/P |
+| P2 | [#33236](https://github.com/sgl-project/sglang/pull/33236) / [#28639](https://github.com/sgl-project/sglang/pull/28639) / [#32059](https://github.com/sgl-project/sglang/pull/32059) / [#33382](https://github.com/sgl-project/sglang/pull/33382)+[#29187](https://github.com/sgl-project/sglang/pull/29187) | ❌ OPEN | 仍是 P 侧 Prefill CP |
+| P2 | [#30885](https://github.com/sgl-project/sglang/pull/30885) PDMux | ❌ OPEN | 同进程 mux，不是经典纯 D |
+| P2 | [#30805](https://github.com/sgl-project/sglang/pull/30805) TRT-LLM DSv4 attn | ❌ OPEN | #33636 高优，偏 kernel/backend |
+
+未变、仍 OPEN：[#24041](https://github.com/sgl-project/sglang/pull/24041) C4/C128 bf16、[#33288](https://github.com/sgl-project/sglang/pull/33288) indexer logits peak、[#29985](https://github.com/sgl-project/sglang/pull/29985) BCG 默认开（Do Not Merge）、[#30420](https://github.com/sgl-project/sglang/pull/30420) mixed-chunk BCG。[#32973](https://github.com/sgl-project/sglang/pull/32973) MTP × TRT-LLM sparse 已 **CLOSED**（未合）。
+
 ## D 节点视角（当前优先）
 
 > PD 拆分下：**P 侧 Prefill CP / Shared KV / LayerSplit 主要抬 P 的容量与 TTFT**；D 侧常驻的是 **完整（或 DCP 切分后的）KV + decode/MTP 计算**。  
@@ -28,8 +76,8 @@
 | 优先级 | PR | 标记 | 对 D 的作用 | 宣称/性质 | Upstream |
 |---|---|---|---|---|---|
 | **P0** | [#30416](https://github.com/sgl-project/sglang/pull/30416) DCP | 🅳📦 | **Decode KV 按 DCP 切分**，降单卡常驻 KV，抬长上下文/并发可服务性（H20 显存墙） | 容量/可服务性主路径；仍 OPEN/draft | ❌ OPEN |
-| **P1** | [#30700](https://github.com/sgl-project/sglang/pull/30700) MNNVL pure AR | 🅳🚀 | D 上 TP pure allreduce 更快（decode 每层都走） | Blackwell TP4 decode **+2.6%~+6.9%** | ❌ OPEN |
-| **P1** | [#31700](https://github.com/sgl-project/sglang/pull/31700) + [#33250](https://github.com/sgl-project/sglang/pull/33250) / [#33217](https://github.com/sgl-project/sglang/pull/33217) | 🅳🛠 | 修 DP-attn / non-EP TBO；**D 开 TBO 的正确性前提** | 无直接数字；间接解锁 TBO | ❌ OPEN |
+| **P1** | [#30700](https://github.com/sgl-project/sglang/pull/30700) MNNVL pure AR | 🅳🚀 | D 上 TP pure allreduce 更快（decode 每层都走） | Blackwell TP4 decode **+2.6%~+6.9%** | ✅ MERGED 08-11 |
+| **P1** | [#31700](https://github.com/sgl-project/sglang/pull/31700) + [#33250](https://github.com/sgl-project/sglang/pull/33250) / [#33217](https://github.com/sgl-project/sglang/pull/33217) | 🅳🛠 | #31700 已合；non-EP TBO (#33250/#33217) 仍 OPEN | 无直接数字；间接解锁 TBO | 🔧 半合 |
 | P2 | [#30885](https://github.com/sgl-project/sglang/pull/30885) PDMux | 🛠 | 同进程 P/D mux，**不是**经典 PD 的纯 D worker | 功能入口；高并发 D 吞吐另算 | ❌ OPEN |
 
 ### 2) 本清单里：主要是 P 侧，对纯 D worker 基本不直接增益
@@ -59,7 +107,7 @@
 |---|---|---|---|
 | P0 | [#30338](https://github.com/sgl-project/sglang/pull/30338) mixed-chunk 拆 decode→fp8 paged MLA | ❌ OPEN | 8×B300 Pro conc2048：**output tok/s +9.4%**，TPOT **-9.7%**（`SGLANG_OPT_MIXED_SPLIT_DECODE_ATTN`）· *更偏 colocated mixed-chunk；纯 decode-only D 若本就走 decode kernel，收益较小* |
 | P0 | [#30497](https://github.com/sgl-project/sglang/pull/30497) online C128 MTP overlap schedule | ❌ OPEN | GB300 Flash TP4：**output +5.38%**，mean TPOT **-5.45%** |
-| P1 | [#30700](https://github.com/sgl-project/sglang/pull/30700) FlashInfer pure AR | ❌ OPEN | decode AR（见上） |
+| P1 | [#30700](https://github.com/sgl-project/sglang/pull/30700) FlashInfer pure AR | ✅ MERGED 08-11 | decode AR（见上） |
 | P1 | [#32771](https://github.com/sgl-project/sglang/pull/32771) IndexCache + PD/CP/HiCache | ❌ OPEN | 长上下文 decode：256K **output +17.7%**（freq=4 vs 1）；含 PD 路径 |
 | P1 | [#32973](https://github.com/sgl-project/sglang/pull/32973) MTP × TRT-LLM sparse attn | ❌ OPEN | 让 TRT-LLM sparse 路径能跑 MTP（decode/spec 产品化） |
 | P2 | TBO 正确性三件套 #31700/#33217/#33250 | ❌ OPEN | D 上安全开 TBO 的前提 |
@@ -111,7 +159,7 @@ rg -n "flashinfer_allreduce|kAllReduce|_can_use_flashinfer_allreduce" -g '*.py' 
 
 | # | 状态 | 性能 | 分类 | 一句话 | 宣称收益（摘自 PR） | +/- | Author |
 |---|---|---|---|---|---|---|---|
-| [#30700](https://github.com/sgl-project/sglang/pull/30700) | ❌ OPEN | 🚀 | 通信原语 | FlashInfer MNNVL 纯 allreduce | Blackwell TP4 decode **+2.6%~+6.9%**（小 BS）；BS64 约 -1.4% | +476/-6 | @wenscarl |
+| [#30700](https://github.com/sgl-project/sglang/pull/30700) | ✅ MERGED | 🚀 | 通信原语 | FlashInfer MNNVL 纯 allreduce | Blackwell TP4 decode **+2.6%~+6.9%**（小 BS）；BS64 约 -1.4% | +476/-6 | @wenscarl |
 | [#33236](https://github.com/sgl-project/sglang/pull/33236) | ❌ OPEN | 🚀 | Prefill CP 存储 | 去 KV/compressor 物化 | GB200 CP4 mean TTFT **-2.8%~-5.7%**；AllGather 归因时长 **-98%** | +1533/-44 | @foraxe |
 | [#28639](https://github.com/sgl-project/sglang/pull/28639) | ❌ OPEN | 🚀 | 通信重叠 | ag_gemm + moe_rs overlap | Flash TTFT **~3.5%~5.3%**；Pro **~3.4%~3.6%**（H20，CP8） | +1367/-37 | @Zqy11 |
 | [#32059](https://github.com/sgl-project/sglang/pull/32059) | ❌ OPEN | 📦 | Prefill CP 存储 | VMM Shared KV | 容量↑；128K/256K prefill overhead 约 **+1.36%**（换容量） | +7748/-121 | @taoyuanyuan |
@@ -121,7 +169,7 @@ rg -n "flashinfer_allreduce|kAllReduce|_can_use_flashinfer_allreduce" -g '*.py' 
 | [#30416](https://github.com/sgl-project/sglang/pull/30416) | ❌ OPEN | 📦 | Decode CP | DCP for DeepSeek V4 | 解码侧 KV 切分，缓解 H20 显存墙 / 长上下文可服务性（draft） | +10346/-325 | @shiyu7 |
 | [#33250](https://github.com/sgl-project/sglang/pull/33250) | ❌ OPEN | 🛠 | 正确性 | 修 non-EP TBO + attn TP>1 | 无性能宣称；修好后才敢开 TBO（间接） | +157/-34 | @mikekg |
 | [#33217](https://github.com/sgl-project/sglang/pull/33217) | ❌ OPEN | 🛠 | 正确性 | TBO 非法路径 guard | 无性能宣称 | +62/-0 | @Oxygen56 |
-| [#31700](https://github.com/sgl-project/sglang/pull/31700) | ❌ OPEN | 🛠 | 正确性 | DP-attn gather 语义 | 无性能宣称；正确性前提 | +14/-4 | @mikekg |
+| [#31700](https://github.com/sgl-project/sglang/pull/31700) | ✅ MERGED | 🛠 | 正确性 | DP-attn gather 语义 | 无性能宣称；正确性前提 | +14/-4 | @mikekg |
 | [#30885](https://github.com/sgl-project/sglang/pull/30885) | ❌ OPEN | 🛠 | 产品形态 | DSV4 × PDMux | 功能入口；高并发吞吐仍另算，非本 PR 主目标 | +795/-44 | @shipiyouniao |
 
 ### 🚀 性能收益专节（优先跟）
