@@ -1,0 +1,320 @@
+---
+title: "HiCache and HiSparse beginner tutorial"
+description: "A beginner path through SGLang HiCache and HiSparse: the problems they solve, the hard parts, the design, the implementing files, and the runtime flow."
+---
+
+This page is the written companion to the offline interactive lab in
+[`examples/hicache_hisparse_tutorial`](https://github.com/sgl-project/sglang/tree/main/examples/hicache_hisparse_tutorial).
+Open `index.html` through any static server if you want the Chinese UI with
+steppers, quizzes, and simulators.
+
+<Note>
+The lab is schematic. Flags, defaults, and backend behavior on this page are
+checked against the current tree. For production knobs, use
+[HiCache design](/docs/advanced_features/hicache_design),
+[HiCache best practices](/docs/advanced_features/hicache_best_practices), and
+[HiSparse](/docs/advanced_features/hisparse_guide).
+</Note>
+
+## Two different problems
+
+Both features move KV cache off the hottest GPU pool. They are not substitutes.
+
+<CardGroup cols={2}>
+  <Card title="HiCache" icon="layer-group">
+    Reuse a **shared prefix** across requests. GPU is L1, host memory is L2,
+    cluster storage is L3. The win is less prefill.
+  </Card>
+  <Card title="HiSparse" icon="minimize-2">
+    Shrink **per-request GPU KV** during decode for DSA / DeepSeek V4 models.
+    Full KV lives in pinned host memory. The win is higher decode concurrency.
+  </Card>
+</CardGroup>
+
+<table style={{width: "100%", borderCollapse: "collapse", tableLayout: "fixed"}}>
+  <colgroup>
+    <col style={{width: "22%"}} />
+    <col style={{width: "39%"}} />
+    <col style={{width: "39%"}} />
+  </colgroup>
+  <thead>
+    <tr style={{borderBottom: "2px solid #d55816"}}>
+      <th style={{textAlign: "left", padding: "10px 12px", fontWeight: 700}}>Axis</th>
+      <th style={{textAlign: "left", padding: "10px 12px", fontWeight: 700}}>HiCache</th>
+      <th style={{textAlign: "left", padding: "10px 12px", fontWeight: 700}}>HiSparse</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td style={{padding: "9px 12px"}}>Who benefits</td>
+      <td style={{padding: "9px 12px"}}>The next request that shares a prefix</td>
+      <td style={{padding: "9px 12px"}}>The current decode request that would otherwise pin a full-length GPU KV</td>
+    </tr>
+    <tr style={{background: "rgba(255,255,255,0.02)"}}>
+      <td style={{padding: "9px 12px"}}>Model constraint</td>
+      <td style={{padding: "9px 12px"}}>MHA, MLA, DSA, and related pools</td>
+      <td style={{padding: "9px 12px"}}>DSA (DeepSeek-V3.2, GLM-5.1) and DeepSeek V4</td>
+    </tr>
+    <tr>
+      <td style={{padding: "9px 12px"}}>Deployment</td>
+      <td style={{padding: "9px 12px"}}>Single node, optional L3, optional PD</td>
+      <td style={{padding: "9px 12px"}}>PD disaggregation; enable on the decode instance only</td>
+    </tr>
+    <tr style={{background: "rgba(255,255,255,0.02)"}}>
+      <td style={{padding: "9px 12px"}}>Flag</td>
+      <td style={{padding: "9px 12px"}}><code>--enable-hierarchical-cache</code></td>
+      <td style={{padding: "9px 12px"}}><code>--enable-hisparse</code></td>
+    </tr>
+  </tbody>
+</table>
+
+## HiCache
+
+### Principle
+
+RadixAttention already stores prefix KV in idle GPU memory as a radix tree.
+HiCache extends the same tree (`HiRadixCache`) so each node also records
+**where** that span lives:
+
+- **L1** — GPU, private to the instance, fastest
+- **L2** — host memory, still private, much larger
+- **L3** — Mooncake / HF3FS / NIXL / AIBrix / file, shared across instances
+
+L1 and L2 keep precise local addresses. L3 metadata is queried on demand so
+the tree does not pay a continuous cross-instance sync tax.
+
+### What is hard
+
+<AccordionGroup>
+  <Accordion title="Capacity versus latency">
+    A larger L3 raises hit rate, but a storage fetch can lose to a fresh
+    prefill. That is why prefetch can stop early
+    (`best_effort` / `timeout` / `wait_complete`).
+    The default trigger threshold is 256 tokens
+    (`prefetch_threshold` in `hiradix_cache.py`).
+  </Accordion>
+  <Accordion title="Multi-rank agreement">
+    Each TP rank has its own tree and I/O. Prefetch hit length is reduced
+    with `all_reduce(min)` so ranks do not disagree about how much prefix
+    they can skip.
+  </Accordion>
+  <Accordion title="Layout mismatch">
+    GPU compute is `layer_first`. Zero-copy L3 I/O prefers a page-contiguous
+    layout. `page_first` pairs with the `kernel` I/O backend;
+    `page_first_direct` pairs with `direct`. Mixing `page_first` with
+    `direct` falls back to `layer_first`.
+  </Accordion>
+  <Accordion title="Write-back correctness">
+    Write-through backups must form a contiguous prefix from the root.
+    For MLA, every rank holds the same KV, so only one rank writes L3.
+  </Accordion>
+</AccordionGroup>
+
+### Design: match, prefetch, write-back
+
+<Steps>
+  <Step title="Local match">
+    Walk `HiRadixTree` from the root at page granularity. A match that
+    stops mid-node splits the node. This step copies no KV; it returns
+    device indices plus `host_hit_length`.
+  </Step>
+  <Step title="Prefetch from L3">
+    Query storage for the unmatched suffix. If the hit is long enough,
+    pull pages into L2. Host pages are allocated lazily after the storage
+    hit count is known.
+  </Step>
+  <Step title="Load L2 into GPU">
+    Layer N+1 transfer overlaps layer N compute. The `kernel` I/O path
+    uses GPU-assisted copies in `python/sglang/jit_kernel/hicache.py`.
+  </Step>
+  <Step title="Write-back">
+    After prefill, `write_backup` copies GPU KV to host. If L3 is enabled,
+    `write_backup_storage` publishes only pages that are not already there.
+  </Step>
+</Steps>
+
+### Implementation map
+
+<table style={{width: "100%", borderCollapse: "collapse", tableLayout: "fixed"}}>
+  <colgroup>
+    <col style={{width: "38%"}} />
+    <col style={{width: "62%"}} />
+  </colgroup>
+  <thead>
+    <tr style={{borderBottom: "2px solid #d55816"}}>
+      <th style={{textAlign: "left", padding: "10px 12px", fontWeight: 700}}>Role</th>
+      <th style={{textAlign: "left", padding: "10px 12px", fontWeight: 700}}>File</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td style={{padding: "9px 12px"}}>Tree, match, backup, prefetch entry</td>
+      <td style={{padding: "9px 12px"}}><code>python/sglang/srt/mem_cache/hiradix_cache.py</code></td>
+    </tr>
+    <tr style={{background: "rgba(255,255,255,0.02)"}}>
+      <td style={{padding: "9px 12px"}}>Write / prefetch threads, ACK, rate limit</td>
+      <td style={{padding: "9px 12px"}}><code>python/sglang/srt/managers/cache_controller.py</code></td>
+    </tr>
+    <tr>
+      <td style={{padding: "9px 12px"}}>L3 ABC, timeout config, pool names</td>
+      <td style={{padding: "9px 12px"}}><code>python/sglang/srt/mem_cache/hicache_storage.py</code></td>
+    </tr>
+    <tr style={{background: "rgba(255,255,255,0.02)"}}>
+      <td style={{padding: "9px 12px"}}>Backend registration</td>
+      <td style={{padding: "9px 12px"}}><code>python/sglang/srt/mem_cache/storage/backend_factory.py</code></td>
+    </tr>
+    <tr>
+      <td style={{padding: "9px 12px"}}>CPU–GPU I/O kernels</td>
+      <td style={{padding: "9px 12px"}}><code>python/sglang/jit_kernel/hicache.py</code></td>
+    </tr>
+  </tbody>
+</table>
+
+Start reading at `HiRadixCache.match_prefix`, then
+`prefetch_from_storage`, then `write_backup`. Line numbers move; use the
+function names.
+
+### Minimal launch
+
+```bash Command
+python3 -m sglang.launch_server \
+  --model-path MODEL_PATH \
+  --page-size 64 \
+  --enable-hierarchical-cache \
+  --hicache-ratio 2 \
+  --hicache-io-backend kernel \
+  --hicache-mem-layout page_first \
+  --hicache-write-policy write_through
+```
+
+`--hicache-ratio` must be greater than 1. `--hicache-size` overrides the
+ratio and is **per rank**.
+
+## HiSparse
+
+### Principle
+
+DSA models and DeepSeek V4 already select a top-k token set for attention.
+Accuracy does not require the full KV to sit on GPU; it only requires the
+selected rows to be present when attention runs.
+
+HiSparse therefore:
+
+1. Keeps the complete KV in CPU pinned memory on the decode instance
+2. Gives each request a fixed GPU hot buffer (`device_buffer_size`)
+3. Runs a swap-in kernel that loads the current top-k rows, with an LRU
+   on that buffer
+4. Asynchronously backs the newest token KV to host (`eager backup`)
+
+Prefill does not enable HiSparse. In PD mode, KV can land **directly in
+the decode host pool** over RDMA, so the decode GPU never stages the full
+sequence.
+
+### What is hard
+
+<AccordionGroup>
+  <Accordion title="Two address spaces">
+    The scheduler still talks in full-sequence logical locations. The GPU
+    buffer has only a few thousand slots.
+    `full_to_hisparse_device_index_mapping` translates before every KV write.
+  </Accordion>
+  <Accordion title="CUDA Graph">
+    Swap-in writes into preallocated tensors such as
+    `top_k_device_locs_buffer`. Padded graph slots early-return via
+    `num_real_reqs`.
+  </Accordion>
+  <Accordion title="Staging versus direct-to-host">
+    Staging DMA-copies GPU KV to host after admit.
+    Direct-to-host skips that path. After `alloc_device_buffer()`, a long
+    sequence must reset `device_buffer_tokens` to `-1`, or the kernel
+    thinks the empty buffer already holds tokens 0..N-1.
+  </Accordion>
+  <Accordion title="DeepSeek V4 split">
+    C4 KV uses direct-to-host. The c4 indexer and C128 KV stay
+    device-to-device. A separate allocator and `compress_ratio` handle
+    that split.
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+HiSparse currently requires PD disaggregation and is decode-only. The
+decode launch example also passes `--disable-radix-cache`. Do not enable
+it on generic MHA models: there is no top-k selector to justify the
+partial GPU resident set.
+</Warning>
+
+### Runtime flow
+
+<Steps>
+  <Step title="Prefill computes full KV">
+    The prefill instance is unaware of HiSparse.
+  </Step>
+  <Step title="Transfer into decode host">
+    Direct-to-host writes `req_to_host_pool`. Staging instead copies from
+    the decode GPU onto the host pool, then ACKs through
+    `collect_ready_reqs` (TP ranks `all_reduce(min)` the ACK count).
+  </Step>
+  <Step title="Allocate the hot buffer">
+    Short sequences (`seq_len ≤ device_buffer_size`) preload. Long
+    sequences start empty and miss on the first swap-in.
+  </Step>
+  <Step title="Decode, select top-k, swap in">
+    `HiSparseCoordinator.swap_in_selected_pages` calls
+    `load_cache_to_device_buffer_mla` (or the V4 variant) per layer.
+  </Step>
+  <Step title="Eager backup">
+    The previous token is copied host-side on a side stream so the next
+    top-k can still find it. The first decode step after admit skips
+    backup when staging already wrote the prefill span.
+  </Step>
+</Steps>
+
+### Implementation map
+
+Start at `python/sglang/srt/managers/hisparse_coordinator.py`:
+
+- `admit_request_direct` / `admit_request_into_staging`
+- `swap_in_selected_pages`
+- `_eager_backup_previous_token`
+
+Then:
+
+- `python/sglang/srt/mem_cache/allocator/hisparse.py` — logical vs device allocators, `alloc_logical_only`
+- `python/sglang/srt/mem_cache/hisparse_memory_pool.py` — translate-then-write
+- `python/sglang/jit_kernel/hisparse.py` — swap-in kernel
+- `python/sglang/srt/arg_groups/hisparse_hook.py` — dtype and DSA backend checks
+
+### Decode launch
+
+```bash Command
+python3 -m sglang.launch_server \
+  --model-path MODEL_PATH \
+  --disable-radix-cache \
+  --disaggregation-mode decode \
+  --enable-hisparse \
+  --hisparse-config='{"top_k":2048,"device_buffer_size":6144,"host_to_device_ratio":10,"swap_in_block_size":960}'
+```
+
+Size `host_to_device_ratio` from host DRAM: about 5 at ~1 TB, about 10 at
+~2 TB. On CUDA, bf16 KV selects `flashmla_sparse` and `fp8_e4m3` selects
+`flashmla_kv` unless you override the DSA backend.
+
+## Suggested reading order
+
+<Steps>
+  <Step title="Build the intuition">
+    Run chapters 0–1 of the lab, or reread the comparison table above.
+  </Step>
+  <Step title="Walk one HiCache request">
+    Lab chapter 6, then `match_prefix` / `prefetch_from_storage` /
+    `write_backup` in `hiradix_cache.py`.
+  </Step>
+  <Step title="Walk one HiSparse decode step">
+    Lab chapters 9 and 11, then `admit_request_direct` and
+    `swap_in_selected_pages`.
+  </Step>
+  <Step title="Tune from the reference pages">
+    [HiCache design](/docs/advanced_features/hicache_design) and
+    [HiSparse](/docs/advanced_features/hisparse_guide).
+  </Step>
+</Steps>
