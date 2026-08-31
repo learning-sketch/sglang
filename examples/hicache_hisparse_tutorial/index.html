@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HiCache × HiSparse 小白互动教程</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">SG</div>
+        <div>
+          <h1>HiCache × HiSparse</h1>
+          <p>面向小白的互动课</p>
+        </div>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span>学习进度</span>
+          <span id="progress-text">0 / 15</span>
+        </div>
+        <div class="progress-bar"><i id="progress-bar"></i></div>
+      </div>
+      <nav id="nav"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <p class="eyebrow" id="chapter-kicker">第 0 章 · 先建立直觉</p>
+          <h2 id="chapter-title">KV Cache 到底是什么</h2>
+          <p class="lead" id="chapter-lead">先别急着看源码。这一章用一张「草稿纸」讲清楚：大模型推理为什么要把 KV 存下来，以及 GPU 显存为什么很快被撑爆。</p>
+        </div>
+        <div class="pager">
+          <button class="btn" id="prev-btn">上一章</button>
+          <button class="btn primary" id="next-btn">下一章</button>
+        </div>
+      </div>
+
+      <article class="chapter active" data-chapter="0">
+        <div class="stack">
+          <div class="card">
+            <h3>先把三个词说人话</h3>
+            <div class="kv">
+              <b>Token</b><span>模型眼里的「字块」。一句话会被切成很多 token。</span>
+              <b>Prefill</b><span>第一次读完整段输入，把每个 token 的 Key / Value 算出来。这一步算力重、耗时长。</span>
+              <b>Decode</b><span>之后每生成 1 个新 token，都要回头看前面所有 KV。这一步显存压力大。</span>
+              <b>KV Cache</b><span>把已经算过的 Key / Value 存下来，避免下一轮再算一遍。像考试时把公式抄在草稿纸上。</span>
+            </div>
+          </div>
+
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：看 KV 怎么把 GPU 吃满</h3>
+                <p>拖动序列长度。每个请求都要在 GPU 上占一份「从头到尾」的 KV。</p>
+              </div>
+              <div class="controls">
+                <label>序列长度 <b id="kv-len-label">4096</b></label>
+                <input id="kv-len" type="range" min="256" max="32768" step="256" value="4096">
+                <label>并发请求 <b id="kv-req-label">32</b></label>
+                <input id="kv-req" type="range" min="1" max="256" step="1" value="32">
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="card">
+                <h4>粗算显存（示意）</h4>
+                <p>假设每 token 约 <code>0.5 MB</code> KV（层数 × 头数 × 精度摊下来的量级）。真实数字随模型变，这里只帮你建立「线性增长」的直觉。</p>
+                <p>单请求占用：<b id="kv-single">2.0 GB</b></p>
+                <p>全部请求占用：<b id="kv-total">64.0 GB</b></p>
+                <p id="kv-verdict" class="callout warn">32 路 × 4K 就已经能把一张 80GB 卡的 KV 预算打满。</p>
+              </div>
+              <div class="card">
+                <h4>你现在就能感觉到的两件事</h4>
+                <p>1. <b>上下文越长，每个请求越贵</b>。Decode 阶段这份 KV 必须一直占着。</p>
+                <p>2. <b>很多请求其实共享同一段开头</b>。比如同一份 system prompt、同一篇长文档。如果每次都重算，就是在浪费。</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout">
+            记住这句话：<b>HiCache 解决「同样的 KV 算过还要再算」；HiSparse 解决「每个请求都要把整段 KV 堆在 GPU 上」。</b> 两者都跟 KV 有关，但打的是完全不同的痛点。
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="1">
+        <div class="stack">
+          <div class="grid-2">
+            <div class="card">
+              <span class="tag l1">HiCache</span>
+              <h3>跨请求复用</h3>
+              <p>场景：多轮对话、共享 system prompt、长文档问答。很多请求的前缀 KV 一模一样。</p>
+              <p>做法：GPU（L1）装最热的，CPU（L2）装更多，分布式存储（L3）全集群共享。命中就能跳过 prefill。</p>
+            </div>
+            <div class="card">
+              <span class="tag host">HiSparse</span>
+              <h3>单请求瘦身</h3>
+              <p>场景：DeepSeek Sparse Attention（DSA）这类模型，attention 本来就只看 top-k 个 token。</p>
+              <p>做法：完整 KV 放 CPU pinned memory，GPU 只留一小块热缓冲。Decode 并发可以高很多。</p>
+            </div>
+          </div>
+          <table class="compare">
+            <thead>
+              <tr><th></th><th>HiCache</th><th>HiSparse</th></tr>
+            </thead>
+            <tbody>
+              <tr><th>核心问题</th><td>前缀 KV 算过了还要再算</td><td>每个 decode 请求都占满长上下文显存</td></tr>
+              <tr><th>谁受益</th><td>Prefill 更快、跨实例共享</td><td>Decode 并发更高、单请求 GPU 占用下降</td></tr>
+              <tr><th>模型要求</th><td>通用（MHA / MLA / DSA 等）</td><td>DSA 架构（DeepSeek-V3.2、GLM-5.1）和 DeepSeek V4</td></tr>
+              <tr><th>部署约束</th><td>可单机，也可配 L3 / PD</td><td>当前必须 PD 分离，且只开在 decode 实例</td></tr>
+              <tr><th>打开方式</th><td><code>--enable-hierarchical-cache</code></td><td><code>--enable-hisparse</code></td></tr>
+            </tbody>
+          </table>
+          <div class="quiz card" data-quiz="q1">
+            <h3>小测 1</h3>
+            <p>一个 80B 模型在做 40K 长上下文 decode，GPU 上每个请求都堆着完整 KV，并发上不去。你该先看哪个？</p>
+            <button class="choice" data-answer="hisparse">HiSparse：把完整 KV 放到 host，GPU 只留 top-k 热缓冲</button>
+            <button class="choice" data-answer="hicache">HiCache：把 KV 写到 L3，让下一轮 prefill 复用</button>
+            <button class="choice" data-answer="both">两个一起开就能解决，没有前提</button>
+            <div class="feedback"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="2">
+        <div class="stack">
+          <div class="card">
+            <h3>原理：把 CPU 的三级缓存搬到推理里</h3>
+            <p>现代 CPU：L1/L2 靠近核心、又小又快；L3 更大、多核共享。HiCache 一模一样：</p>
+            <p><span class="tag l1">L1 GPU</span> 每个推理实例私有，最快。<span class="tag l2">L2 Host / CPU</span> 也是实例私有，容量大一个数量级。<span class="tag l3">L3 Storage</span> 集群共享（Mooncake / 3FS / NIXL / AIBrix / file）。</p>
+          </div>
+          <div class="card">
+            <h3>RadixAttention → HiRadixTree</h3>
+            <p>SGLang 原来就用前缀树（Radix Tree）在 GPU 里复用共享前缀。树上每个节点对应一段连续 token 的 KV；从根走到叶子就是一条请求前缀。</p>
+            <p>HiRadixTree 只多做一件事：<b>节点不但记住「这段 KV 是什么」，还记住「它现在住在哪一层」</b>。L1/L2 的地址会精确记在树上；L3 为了省同步开销，访问时再去后端查。</p>
+          </div>
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：前缀树怎么命中</h3>
+                <p>三个人都带着同一段 system prompt 来提问。点一条请求，看树怎么被复用。</p>
+              </div>
+              <div class="controls">
+                <button class="btn" data-req="a">请求 A：讲缓存</button>
+                <button class="btn" data-req="b">请求 B：讲稀疏</button>
+                <button class="btn" data-req="c">请求 C：全新话题</button>
+              </div>
+            </div>
+            <div class="tree" id="radix-tree"></div>
+            <p id="radix-result" class="callout">选择一条请求，看 L1 / L2 / 未命中分别覆盖哪些 token。</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="3">
+        <div class="stack">
+          <div class="grid-2">
+            <div class="card">
+              <h3>难点 1：容量和延迟打架</h3>
+              <p>L3 越大命中越高，但从存储拉 KV 可能比直接 prefill 还慢。所以有 prefetch 策略：<code>best_effort</code> / <code>timeout</code> / <code>wait_complete</code>。</p>
+            </div>
+            <div class="card">
+              <h3>难点 2：多卡状态必须一致</h3>
+              <p>TP 下每个 rank 都有自己的树和 I/O。prefetch 命中长度必须 <code>all_reduce(min)</code>，否则有的卡觉得能跳过 prefill，有的卡还在算。</p>
+            </div>
+            <div class="card">
+              <h3>难点 3：GPU 布局和存储布局不合</h3>
+              <p>GPU 按层算，天然 <code>layer_first</code>。L3 零拷贝更喜欢一整页连续，也就是 <code>page_first</code>。中间要转布局，还要尽量不拷贝。</p>
+            </div>
+            <div class="card">
+              <h3>难点 4：写回不能写重复、不能写漏</h3>
+              <p>write-through 要求从根到当前节点的 backup 连续、不能有洞。MLA 下每个 rank 都有完整 KV，只能让一个 rank 写 L3，否则存储里会堆多份一样的数据。</p>
+            </div>
+          </div>
+          <div class="callout warn">
+            小白最容易踩的坑：以为开了 <code>--enable-hierarchical-cache</code> 就自动变快。如果 L2 太小、page 太大、prefetch 等太久，或者 workload 没有共享前缀，你可能只是多付了一次拷贝税。
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="4">
+        <div class="stack">
+          <div class="card">
+            <h3>三条主路径</h3>
+            <p><b>Local match</b>：只走本地 HiRadixTree，不拷数据，极快。返回「前半在 L1、后半在 L2」的连续前缀。</p>
+            <p><b>Prefetch</b>：本地没有的连续后缀去问 L3。默认超过 256 tokens 才触发。拉回来的先落到 L2，再按层重叠搬进 GPU。</p>
+            <p><b>Write-back</b>：prefill 算完后，按策略把新 KV 备份到 L2/L3，给以后的请求用。</p>
+          </div>
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：prefetch / write 策略会怎样改变时间线</h3>
+                <p>选策略，看系统更偏向「别等」还是「尽量命中」。</p>
+              </div>
+              <div class="controls">
+                <label>Prefetch</label>
+                <select id="prefetch-policy">
+                  <option value="best_effort">best_effort</option>
+                  <option value="timeout" selected>timeout（生产推荐）</option>
+                  <option value="wait_complete">wait_complete</option>
+                </select>
+                <label>Write</label>
+                <select id="write-policy">
+                  <option value="write_through" selected>write_through</option>
+                  <option value="write_through_selective">write_through_selective</option>
+                  <option value="write_back">write_back</option>
+                </select>
+              </div>
+            </div>
+            <div id="policy-view" class="card"></div>
+          </div>
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：三种 host 内存布局</h3>
+                <p>同一页 4 个 token、2 层。看数据怎么排，就能理解为什么 I/O backend 和 layout 必须配对。</p>
+              </div>
+              <div class="controls">
+                <button class="btn" data-layout="layer_first">layer_first</button>
+                <button class="btn" data-layout="page_first">page_first</button>
+                <button class="btn" data-layout="page_first_direct">page_first_direct</button>
+              </div>
+            </div>
+            <div id="layout-view"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="5">
+        <div class="stack">
+          <div class="card">
+            <h3>实现地图：先认门牌，再进房间</h3>
+            <p>读 HiCache 不要从 CUDA kernel 开始。按「树 → 控制器 → 存储接口 → I/O kernel」这条线走。</p>
+          </div>
+          <div class="card">
+            <div class="file"><code>python/sglang/srt/mem_cache/hiradix_cache.py</code><span><b>HiRadixCache</b>：前缀匹配、节点分裂、write_backup、prefetch_from_storage。L1/L2 元数据的家。</span></div>
+            <div class="file"><code>python/sglang/srt/managers/cache_controller.py</code><span><b>HiCacheController</b>：真正发 write / prefetch，后台线程做存储 I/O，限速，回 ACK。</span></div>
+            <div class="file"><code>python/sglang/srt/mem_cache/hicache_storage.py</code><span><b>HiCacheStorage</b>：L3 统一抽象。get / set / exists，以及 prefetch timeout 配置。</span></div>
+            <div class="file"><code>python/sglang/srt/mem_cache/storage/backend_factory.py</code><span>把 file / mooncake / hf3fs / nixl / aibrix / dynamic 后端装上去。</span></div>
+            <div class="file"><code>python/sglang/jit_kernel/hicache.py</code><span>GPU-assisted I/O kernel。比朴素 <code>cudaMemcpyAsync</code> 更快地在 CPU↔GPU 搬 KV。</span></div>
+          </div>
+          <div class="card">
+            <h3>匹配时代码在干什么</h3>
+            <pre>def match_prefix(self, params):
+    key = params.key.page_aligned(self.page_size)
+    value, last_node = self._match_prefix_helper(self.root_node, key)
+    # value：还在 GPU（L1）上的 indices
+    # 再沿着 evicted 的祖先往上走，累加 host_hit_length（L2）
+    return MatchResult(device_indices=..., host_hit_length=...)</pre>
+            <p>匹配只读树、不搬数据。page_size &gt; 1 时按页对齐，匹配停在节点中间就会 split，方便下次精确命中。</p>
+          </div>
+          <div class="callout cyan">
+            Prefetch 默认阈值 256 tokens，写在 <code>hiradix_cache.py</code> 的 extra_config 解析里：<code>prefetch_threshold = extra_config.pop("prefetch_threshold", 256)</code>。短尾巴去打 L3 不划算。
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="6">
+        <div class="stack">
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：跟着一条请求走完 HiCache</h3>
+                <p>逐步点。每一步都对应真实代码路径。</p>
+              </div>
+              <div class="controls">
+                <button class="btn" id="hc-prev">上一步</button>
+                <button class="btn primary" id="hc-next">下一步</button>
+              </div>
+            </div>
+            <div class="stepper">
+              <div class="steps" id="hc-steps"></div>
+              <div>
+                <div id="hc-detail" class="card"></div>
+                <div class="lanes" style="margin-top:12px">
+                  <div class="lane">
+                    <h4>L1 GPU</h4>
+                    <div class="tokens" id="hc-l1"></div>
+                  </div>
+                  <div class="lane">
+                    <h4>L2 Host</h4>
+                    <div class="tokens" id="hc-l2"></div>
+                  </div>
+                  <div class="lane">
+                    <h4>L3 Storage</h4>
+                    <div class="tokens" id="hc-l3"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="7">
+        <div class="stack">
+          <div class="card">
+            <h3>原理：既然 attention 本来就稀疏，GPU 何必存全量</h3>
+            <p>DSA 模型（DeepSeek-V3.2、GLM-5.1）和 DeepSeek V4 会先打分，再只对 top-k 个历史 token 做 attention。精度不依赖「GPU 上有没有完整 KV」，只依赖「算的时候能不能拿到这 top-k 个 KV」。</p>
+            <p>所以 HiSparse 这样做：<b>完整 KV 常驻 decode 机的 CPU pinned memory；GPU 只留固定大小的热缓冲</b>（文档示例大约 4K～6K token 槽）。</p>
+          </div>
+          <div class="grid-3">
+            <div class="card"><h4>短序列快路径</h4><p><code>seq_len ≤ device_buffer_size</code> 时，全部 KV 已经在 buffer 里，kernel 直接返回，不打 host。</p></div>
+            <div class="card"><h4>长序列 swap-in</h4><p>先看 buffer 里有没有这 top-k；命中就复用，未命中按 LRU 腾槽，再从 host 拷进来。</p></div>
+            <div class="card"><h4>Eager backup</h4><p>刚算出的新 token KV，异步从 device 备份回 host，保证下一轮 top-k 还能找到它。</p></div>
+          </div>
+          <div class="callout cyan">
+            Prefill 实例不需要知道 HiSparse。PD 分离时，prefill 可以通过 RDMA <b>直接把 KV 写进 decode 的 host pool</b>（direct-to-host），decode GPU 不再出现「先接一整段 KV 再往下卸」的显存尖峰。
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="8">
+        <div class="stack">
+          <div class="grid-2">
+            <div class="card">
+              <h3>难点 1：两套地址</h3>
+              <p>逻辑上每个请求仍有「完整序列位置」；物理上 GPU buffer 只有几千槽。allocator 维护 <code>full_to_hisparse_device_index_mapping</code>，attention 写 KV 前先翻译地址。</p>
+            </div>
+            <div class="card">
+              <h3>难点 2：命中检测必须和 CUDA Graph 友好</h3>
+              <p>swap-in kernel 的输出缓冲是预分配的（<code>top_k_device_locs_buffer</code>）。图重放时不能临时 malloc，padded 请求靠 <code>num_real_reqs</code> 早退。</p>
+            </div>
+            <div class="card">
+              <h3>难点 3：两条入场通道</h3>
+              <p><b>Staging</b>：KV 先到 decode GPU，再 DMA 到 host。<b>Direct-to-host</b>：RDMA 直达 host，buffer 一开始是空的，长序列要把 token 标记打成 -1，否则 kernel 会误以为已经 cached。</p>
+            </div>
+            <div class="card">
+              <h3>难点 4：DeepSeek V4 更碎</h3>
+              <p>V4 的 C4 KV 走 direct-to-host；c4_indexer 和 C128 仍是 device-to-device。coordinator 里有独立的 <code>DeepSeekV4HiSparseTokenToKVPoolAllocator</code> 和 compress_ratio。</p>
+            </div>
+          </div>
+          <div class="callout warn">
+            HiSparse 目前和 decode 侧 radix cache 不一起开（启动示例带 <code>--disable-radix-cache</code>）。它也不是通用 MHA 的「自动稀疏」：没有 DSA 的 top-k 选择，乱开会错。
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="9">
+        <div class="stack">
+          <div class="card">
+            <h3>设计：三个池子 + 一个调度员</h3>
+            <p><b>Host pool</b>：完整 KV，page 分配。<b>Device buffer</b>：每请求一块固定热区，带 LRU 槽位。<b>Logical allocator</b>：继续用「完整位置」跟调度器对话，不把稀疏细节泄漏到所有上层。</p>
+            <p>调度员是 <code>HiSparseCoordinator</code>：请求入场、staging ACK、swap-in、eager backup、释放。</p>
+          </div>
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：一次 decode 的 top-k swap-in</h3>
+                <p>GPU 只有 8 个热槽，host 有完整历史。点「下一步」看命中、LRU 淘汰和 miss 拷贝。</p>
+              </div>
+              <div class="controls">
+                <button class="btn" id="hs-reset">重置</button>
+                <button class="btn cyan" id="hs-step">下一步 decode</button>
+              </div>
+            </div>
+            <div class="lanes">
+              <div class="lane">
+                <h4>GPU 热缓冲（device_buffer_size = 8）</h4>
+                <div class="slots" id="hs-gpu"></div>
+              </div>
+              <div class="lane">
+                <h4>Host 完整 KV</h4>
+                <div class="tokens" id="hs-host"></div>
+              </div>
+              <div class="card" id="hs-log">还没开始。点「下一步 decode」。</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="10">
+        <div class="stack">
+          <div class="card">
+            <div class="file"><code>python/sglang/srt/managers/hisparse_coordinator.py</code><span><b>HiSparseCoordinator</b>：admit_request_direct / staging、swap_in_selected_pages、eager backup、token stats。</span></div>
+            <div class="file"><code>python/sglang/srt/mem_cache/allocator/hisparse.py</code><span>双分配器：logical 完整索引 + hisparse 设备索引，以及 direct-to-host 的 <code>alloc_logical_only</code>。</span></div>
+            <div class="file"><code>python/sglang/srt/mem_cache/hisparse_memory_pool.py</code><span><b>HiSparseDSATokenToKVPool</b>：写 KV 前先 <code>translate_loc_to_hisparse_device</code>。</span></div>
+            <div class="file"><code>python/sglang/jit_kernel/hisparse.py</code><span>swap-in CUDA/HIP kernel 入口：<code>load_cache_to_device_buffer_mla</code>。</span></div>
+            <div class="file"><code>python/sglang/srt/arg_groups/hisparse_hook.py</code><span>校验 KV dtype（bf16 / fp8_e4m3）和 DSA backend（CUDA 上 flashmla_sparse / flashmla_kv）。</span></div>
+          </div>
+          <div class="card">
+            <h3>swap-in 调用长这样</h3>
+            <pre>top_k_indices = coordinator.swap_in_selected_pages(
+    req_pool_indices, compressed_seq_lens, top_k_result, layer_id
+)
+# kernel 内部：
+# 1) 短序列：直接返回 device_buffer_locs
+# 2) 长序列：查 device_buffer_tokens 是否命中
+# 3) miss：按 lru_slots 腾位置，从 host_cache 拷到 device_buffer</pre>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="11">
+        <div class="stack">
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：HiSparse 运行时序</h3>
+                <p>从 PD 传输到下一轮 decode，整条链路按真实代码顺序走一遍。</p>
+              </div>
+              <div class="controls">
+                <button class="btn" id="hf-prev">上一步</button>
+                <button class="btn cyan" id="hf-next">下一步</button>
+              </div>
+            </div>
+            <div class="stepper">
+              <div class="steps" id="hf-steps"></div>
+              <div id="hf-detail" class="card"></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="12">
+        <div class="stack">
+          <div class="card">
+            <h3>一张图放在脑子里</h3>
+            <p>HiCache 是「图书馆」：把看过的书按书架分层，下一读者来了不用重印。</p>
+            <p>HiSparse 是「书桌」：整本书在柜子里（host），桌上只摊正在用的那几页（GPU top-k）。</p>
+            <p>它们可以同时出现在一个集群里——prefill 用 HiCache 加速前缀，decode 用 HiSparse 提高并发——但 <b>不是同一个开关，也不是互相替代</b>。</p>
+          </div>
+          <div class="lab">
+            <div class="lab-head">
+              <div>
+                <h3>互动：三问选型</h3>
+                <p>按你的业务勾选，系统会给出建议。</p>
+              </div>
+            </div>
+            <div class="decision" id="decision"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="13">
+        <div class="stack">
+          <div class="card">
+            <h3>最小 HiCache（单机，先别上 L3）</h3>
+            <pre>python3 -m sglang.launch_server \
+  --model-path MODEL_PATH \
+  --page-size 64 \
+  --enable-hierarchical-cache \
+  --hicache-ratio 2 \
+  --hicache-io-backend kernel \
+  --hicache-mem-layout page_first \
+  --hicache-write-policy write_through</pre>
+            <p><code>hicache-ratio</code> 必须 &gt; 1：host 池要比 device KV 池大。想按 GB 指定用 <code>--hicache-size</code>，它按 <b>每个 rank</b> 计。</p>
+          </div>
+          <div class="card">
+            <h3>HiSparse decode 实例（必须 PD）</h3>
+            <pre>python3 -m sglang.launch_server \
+  --model-path MODEL_PATH \
+  --disable-radix-cache \
+  --disaggregation-mode decode \
+  --enable-hisparse \
+  --hisparse-config='{"top_k":2048,"device_buffer_size":6144,"host_to_device_ratio":10,"swap_in_block_size":960}'</pre>
+            <p>Prefill 实例不要加 <code>--enable-hisparse</code>。host 内存约 1TB 时 <code>host_to_device_ratio</code> 可先试 5，约 2TB 可试 10。</p>
+          </div>
+          <div class="callout">
+            权威参数和部署样例以文档为准：
+            <a href="https://docs.sglang.io/docs/advanced_features/hicache_design" target="_blank" rel="noreferrer">HiCache Design</a>、
+            <a href="https://docs.sglang.io/docs/advanced_features/hisparse_guide" target="_blank" rel="noreferrer">HiSparse Guide</a>。
+          </div>
+        </div>
+      </article>
+
+      <article class="chapter" data-chapter="14">
+        <div class="stack">
+          <div class="quiz card" data-quiz="q2">
+            <h3>毕业题 1</h3>
+            <p>HiRadixTree 为什么不把 L3 的精确地址一直同步在本地树上？</p>
+            <button class="choice" data-answer="ok">为了降低跨实例元数据同步开销，用时再向 backend 查询</button>
+            <button class="choice" data-answer="no1">因为 L3 不能按 page 存 KV</button>
+            <button class="choice" data-answer="no2">因为 L3 命中后还要重新 prefill，记地址没有意义</button>
+            <div class="feedback"></div>
+          </div>
+          <div class="quiz card" data-quiz="q3">
+            <h3>毕业题 2</h3>
+            <p>direct-to-host 入场后，长序列为什么要把 <code>device_buffer_tokens</code> 置成 -1？</p>
+            <button class="choice" data-answer="ok">buffer 其实是空的；不重置的话 swap-in kernel 会误判为已缓存</button>
+            <button class="choice" data-answer="no1">-1 表示这些 token 已经被 backup 到 L3</button>
+            <button class="choice" data-answer="no2">CUDA Graph 要求所有 index 必须是负数</button>
+            <div class="feedback"></div>
+          </div>
+          <div class="quiz card" data-quiz="q4">
+            <h3>毕业题 3</h3>
+            <p>page_first 搭配 direct I/O backend，文档里会发生什么？</p>
+            <button class="choice" data-answer="ok">不兼容，会自动落到 layer_first；page_first 只和 kernel backend 配对</button>
+            <button class="choice" data-answer="no1">性能最好，这是官方默认组合</button>
+            <button class="choice" data-answer="no2">会改成 HiSparse 的 host pool</button>
+            <div class="feedback"></div>
+          </div>
+          <div class="card">
+            <h3>学完之后建议的阅读顺序</h3>
+            <p>1. 再过一遍本页第 6、11 章步进器，直到你能脱离提示复述。</p>
+            <p>2. 打开 <code>hiradix_cache.py</code> 的 <code>match_prefix</code> / <code>prefetch_from_storage</code> / <code>write_backup</code>。</p>
+            <p>3. 打开 <code>hisparse_coordinator.py</code> 的 <code>admit_request_direct</code> / <code>swap_in_selected_pages</code>。</p>
+            <p>4. 去官方文档补参数和后端部署细节。</p>
+          </div>
+        </div>
+      </article>
+
+      <div class="footer-nav">
+        <button class="btn ghost" id="mark-done">本章标记为已学</button>
+        <span class="muted" id="save-hint" style="color:var(--muted);font-size:13px">进度存在这个浏览器的 localStorage，刷新不会丢。</span>
+      </div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
