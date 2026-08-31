@@ -102,13 +102,13 @@ function setupKvLab() {
     const verdict = document.getElementById("kv-verdict");
     if (totalGb > 60) {
       verdict.className = "callout warn";
-      verdict.textContent = "这个量级已经接近甚至超过一张高端卡的 KV 预算。要么降并发，要么别让完整 KV 都住在 GPU 上。";
+      verdict.textContent = `${n} 路 × ${tokens} tokens ≈ ${totalGb.toFixed(0)} GB。已经接近甚至超过一张高端卡的 KV 预算。要么降并发，要么别让完整 KV 都住在 GPU 上。`;
     } else if (totalGb > 24) {
       verdict.className = "callout";
-      verdict.textContent = "还能塞进较大的 GPU，但再拉长上下文或加请求，显存会先于算力成为瓶颈。";
+      verdict.textContent = `${n} 路一共约 ${totalGb.toFixed(1)} GB。还能塞进较大的 GPU，但再拉长上下文或加请求，显存会先于算力成为瓶颈。`;
     } else {
       verdict.className = "callout green";
-      verdict.textContent = "这个规模还算轻松。把滑条拉大，感受「线性膨胀」比背公式更有用。";
+      verdict.textContent = `现在大约 ${totalGb.toFixed(1)} GB，还算轻松。把滑条拉大，感受「线性膨胀」比背公式更有用。`;
     }
   };
   len.addEventListener("input", update);
@@ -174,30 +174,39 @@ function renderPolicy() {
   `;
 }
 
+function cell(label, kind) {
+  return `<div class="cell ${kind}">${label}</div>`;
+}
+
 function renderLayout(name) {
-  const layers = ["L0", "L1"];
-  const tokens = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   let rows = "";
   let note = "";
   if (name === "layer_first") {
     note = "按层排：同一层的所有 token 连续。GPU 算第 N 层时读起来最顺，但交给 L3 时很难把「一页」当成一块零拷贝对象。";
-    rows = layers.map((layer, li) => {
-      const cells = tokens.map((t, i) => `<div class="cell">${layer}-${t}</div>`).join("");
+    rows = ["L0", "L1"].map((layer, li) => {
+      const kind = li === 0 ? "layer0" : "layer1";
+      const cells = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"]
+        .map((tok) => cell(`${layer}-${tok}`, kind))
+        .join("");
       return `<div class="layout-row"><div>${layer}</div>${cells}</div>`;
     }).join("");
   } else if (name === "page_first") {
-    note = "按页排：一页里所有层、所有 token 挤在一起，L3 零拷贝最爽。搬回 GPU 时却变成「每层每个 token」的细碎搬运。只和 <code>kernel</code> I/O backend 兼容。";
-    rows = `<div class="layout-row"><div>page0</div>${["L0-t0","L0-t1","L0-t2","L0-t3","L1-t0","L1-t1","L1-t2","L1-t3"].map((x) => `<div class="cell page">${x}</div>`).join("")}</div>
-            <div class="layout-row"><div>page1</div>${["L0-t4","L0-t5","L0-t6","L0-t7","L1-t4","L1-t5","L1-t6","L1-t7"].map((x) => `<div class="cell page">${x}</div>`).join("")}</div>`;
+    note = "按页排，页内按 token 交错层：L0-t0, L1-t0, L0-t1… 整页可以零拷贝给 L3，但搬回 GPU 时是「每层每个 token」的细碎访问。只和 <code>kernel</code> I/O backend 兼容。";
+    const page0 = ["L0-t0", "L1-t0", "L0-t1", "L1-t1", "L0-t2", "L1-t2", "L0-t3", "L1-t3"];
+    const page1 = ["L0-t4", "L1-t4", "L0-t5", "L1-t5", "L0-t6", "L1-t6", "L0-t7", "L1-t7"];
+    rows = `<div class="layout-row"><div>page0</div>${page0.map((x) => cell(x, x.startsWith("L0") ? "page layer0" : "page layer1")).join("")}</div>
+            <div class="layout-row"><div>page1</div>${page1.map((x) => cell(x, x.startsWith("L0") ? "page layer0" : "page layer1")).join("")}</div>`;
   } else {
-    note = "折中：一页之内，同一层的 token 聚在一起。L2→GPU 可以按「页 × 层」聚合传输。给 <code>direct</code> backend 用，也兼容 FA3。";
-    rows = `<div class="layout-row"><div>page0</div>${["L0-t0","L0-t1","L0-t2","L0-t3","L1-t0","L1-t1","L1-t2","L1-t3"].map((x, i) => `<div class="cell page">${x}</div>`).join("")}</div>
-            <div class="layout-row"><div>page1</div>${["L0-t4","L0-t5","L0-t6","L0-t7","L1-t4","L1-t5","L1-t6","L1-t7"].map((x) => `<div class="cell page">${x}</div>`).join("")}</div>`;
+    note = "折中：一页之内先排完一层的全部 token，再排下一层。L2→GPU 可以按「页 × 层」聚合传输。给 <code>direct</code> backend 用，也兼容 FA3。";
+    const page0 = ["L0-t0", "L0-t1", "L0-t2", "L0-t3", "L1-t0", "L1-t1", "L1-t2", "L1-t3"];
+    const page1 = ["L0-t4", "L0-t5", "L0-t6", "L0-t7", "L1-t4", "L1-t5", "L1-t6", "L1-t7"];
+    rows = `<div class="layout-row"><div>page0</div>${page0.map((x) => cell(x, x.startsWith("L0") ? "page layer0" : "page layer1")).join("")}</div>
+            <div class="layout-row"><div>page1</div>${page1.map((x) => cell(x, x.startsWith("L0") ? "page layer0" : "page layer1")).join("")}</div>`;
   }
   document.getElementById("layout-view").innerHTML = `
     <div class="layout-grid">${rows}</div>
     <p class="callout" style="margin-top:12px">${note}</p>
-    <p class="legend"><span>page_first ↔ kernel</span><span>page_first_direct ↔ direct</span><span>layer_first = GPU 计算默认</span></p>
+    <p class="legend"><span>橙色 = L0</span><span>青色 = L1</span><span>page_first ↔ kernel</span><span>page_first_direct ↔ direct</span></p>
   `;
 }
 

@@ -469,6 +469,8 @@ pre {
   background: #232837;
   color: #c5cad6;
 }
+.cell.layer0 { background: var(--orange-dim); color: #ffb089; }
+.cell.layer1 { background: var(--cyan-dim); color: #67e8f9; }
 .cell.page { outline: 2px solid rgba(251, 191, 36, 0.45); }
 .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 
