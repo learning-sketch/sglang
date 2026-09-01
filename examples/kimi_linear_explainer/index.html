@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kimi Linear 小白讲解 · 月光笔记本</title>
+  <meta name="description" content="用交互演示讲清 Kimi Linear / KDA 论文：为什么全注意力会变慢，线性记忆、Delta 规则和 3:1 混合架构怎么工作。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #07090f;
+      --panel: #12161f;
+      --panel-2: #1a2030;
+      --line: rgba(232, 195, 106, 0.18);
+      --moon: #e8c36a;
+      --moon-soft: #f6e3b0;
+      --jade: #5eead4;
+      --rose: #fb7185;
+      --indigo: #a5b4fc;
+      --mist: #c9d0dc;
+      --dim: #8b93a7;
+      --ok: #86efac;
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+      --radius: 22px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--mist);
+      font-family: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      background:
+        radial-gradient(1200px 700px at 12% -10%, rgba(232, 195, 106, 0.12), transparent 55%),
+        radial-gradient(900px 500px at 90% 8%, rgba(94, 234, 212, 0.08), transparent 50%),
+        var(--ink);
+      line-height: 1.7;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background-image: radial-gradient(1px 1px at 20px 30px, rgba(255,255,255,.35), transparent),
+        radial-gradient(1px 1px at 80px 90px, rgba(255,255,255,.2), transparent),
+        radial-gradient(1.4px 1.4px at 160px 50px, rgba(232,195,106,.45), transparent);
+      background-size: 220px 160px;
+      opacity: .35;
+      z-index: 0;
+    }
+
+    a { color: var(--moon); }
+    .wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; padding: 0 22px 80px; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; gap: 10px; align-items: center; justify-content: space-between;
+      padding: 14px 0 12px;
+      background: linear-gradient(180deg, rgba(7,9,15,.96), rgba(7,9,15,.78) 70%, transparent);
+      backdrop-filter: blur(10px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--moon-soft); }
+    .moon-dot {
+      width: 18px; height: 18px; border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #fff7d6, var(--moon) 45%, #8a6a22);
+      box-shadow: 0 0 16px rgba(232,195,106,.55);
+    }
+    .nav { display: flex; flex-wrap: wrap; gap: 8px; }
+    .nav a {
+      text-decoration: none;
+      color: var(--dim);
+      font-size: 13px;
+      padding: 6px 10px;
+      border: 1px solid transparent;
+      border-radius: 999px;
+    }
+    .nav a:hover, .nav a.active { color: var(--moon-soft); border-color: var(--line); background: rgba(232,195,106,.08); }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.15fr .85fr;
+      gap: 28px;
+      padding: 28px 0 18px;
+      align-items: center;
+    }
+    h1, h2, h3 { font-family: "Noto Serif SC", serif; color: #f7f3ea; margin: 0 0 12px; }
+    h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.2; }
+    .lede { font-size: 18px; color: var(--mist); max-width: 62ch; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 8px; }
+    .chip {
+      font-size: 12px; color: var(--moon-soft);
+      border: 1px solid var(--line); border-radius: 999px;
+      padding: 5px 10px; background: rgba(232,195,106,.06);
+    }
+    .hero-card {
+      background: linear-gradient(180deg, rgba(26,32,48,.9), rgba(18,22,31,.95));
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat {
+      background: rgba(255,255,255,.03);
+      border: 1px solid rgba(255,255,255,.05);
+      border-radius: 16px; padding: 12px 14px;
+    }
+    .stat b { display: block; font-size: 26px; color: var(--moon); line-height: 1.2; }
+    .stat span { font-size: 12px; color: var(--dim); }
+
+    section { padding: 42px 0 8px; }
+    .section-kicker { color: var(--jade); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: var(--shadow);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    p { margin: 0 0 12px; }
+    .muted { color: var(--dim); }
+    .callout {
+      border-left: 3px solid var(--moon);
+      padding: 10px 14px;
+      background: rgba(232,195,106,.07);
+      border-radius: 0 12px 12px 0;
+      margin: 14px 0;
+    }
+
+    button, .btn {
+      appearance: none; border: 0; cursor: pointer;
+      background: linear-gradient(180deg, #f0d48a, #c9a24a);
+      color: #2a210c; font-weight: 700;
+      border-radius: 999px; padding: 10px 16px;
+      font-family: inherit;
+    }
+    button.ghost, .btn.ghost {
+      background: transparent; color: var(--moon-soft);
+      border: 1px solid var(--line);
+    }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+
+    input[type="range"] { width: 100%; accent-color: var(--moon); }
+    label.slider-lab { display: flex; justify-content: space-between; font-size: 13px; color: var(--dim); }
+
+    .bars { display: grid; gap: 10px; margin-top: 14px; }
+    .bar-row { display: grid; grid-template-columns: 92px 1fr 88px; gap: 10px; align-items: center; }
+    .bar-track { height: 16px; background: #0c1018; border-radius: 999px; overflow: hidden; border: 1px solid rgba(255,255,255,.06); }
+    .bar-fill { height: 100%; width: 0; border-radius: inherit; transition: width .35s ease; }
+    .bar-fill.full { background: linear-gradient(90deg, #fb7185, #fda4af); }
+    .bar-fill.lin { background: linear-gradient(90deg, #5eead4, #99f6e4); }
+    .bar-fill.hyb { background: linear-gradient(90deg, #e8c36a, #fde68a); }
+
+    .notebook {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; min-height: 168px;
+    }
+    .cell {
+      min-height: 72px; border-radius: 14px; padding: 8px;
+      background: #0d121c; border: 1px dashed rgba(232,195,106,.22);
+      font-size: 12px; color: var(--dim);
+      transition: background .3s, transform .3s, border-color .3s;
+    }
+    .cell.hot { border-style: solid; border-color: var(--jade); background: rgba(94,234,212,.12); color: #ecfeff; transform: translateY(-2px); }
+    .cell.fix { border-style: solid; border-color: var(--moon); background: rgba(232,195,106,.12); color: var(--moon-soft); }
+    .token-stream { display: flex; flex-wrap: wrap; gap: 6px; min-height: 40px; }
+    .tok {
+      padding: 4px 10px; border-radius: 999px; font-size: 13px;
+      background: #1b2233; border: 1px solid rgba(255,255,255,.06);
+    }
+    .tok.now { background: rgba(232,195,106,.16); border-color: var(--moon); color: var(--moon-soft); }
+
+    .channel { margin: 10px 0; }
+    .channel .name { font-size: 13px; color: var(--mist); margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .life {
+      height: 12px; border-radius: 999px; background: #0c1018; overflow: hidden;
+      border: 1px solid rgba(255,255,255,.06);
+    }
+    .life > i { display: block; height: 100%; width: 100%; transform-origin: left center; background: linear-gradient(90deg, var(--jade), var(--moon)); }
+
+    .layer-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 8px; }
+    .layer {
+      flex: 1 1 70px; min-width: 70px; text-align: center;
+      padding: 16px 8px; border-radius: 16px; font-weight: 700;
+      border: 1px solid rgba(255,255,255,.08);
+    }
+    .layer.kda { background: rgba(94,234,212,.12); color: var(--jade); }
+    .layer.mla { background: rgba(165,180,252,.14); color: var(--indigo); }
+    .ratio-btns button[aria-pressed="true"] { box-shadow: 0 0 0 2px #2a210c, 0 0 0 4px var(--moon); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06); }
+    th { color: var(--dim); font-weight: 500; }
+    td.best { color: var(--ok); font-weight: 700; }
+
+    .quiz { display: grid; gap: 12px; }
+    .q { background: var(--panel-2); border-radius: 16px; padding: 14px; border: 1px solid rgba(255,255,255,.05); }
+    .q button { margin: 6px 6px 0 0; background: #2a3348; color: var(--mist); }
+    .q button.correct { background: #14532d; color: #bbf7d0; }
+    .q button.wrong { background: #7f1d1d; color: #fecaca; }
+    .score { font-size: 20px; color: var(--moon); margin-top: 8px; }
+
+    .formula {
+      font-family: "Times New Roman", "Noto Serif SC", serif;
+      background: #0d121c;
+      border: 1px solid rgba(255,255,255,.06);
+      border-radius: 14px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      line-height: 1.85;
+      margin: 12px 0;
+      color: var(--moon-soft);
+    }
+    .formula .why {
+      display: block;
+      margin-top: 8px;
+      font-family: "Noto Sans SC", sans-serif;
+      font-size: 13px;
+      color: var(--dim);
+    }
+    .step-list { display: grid; gap: 10px; margin: 14px 0; }
+    .step {
+      border: 1px solid rgba(255,255,255,.06);
+      background: var(--panel-2);
+      border-radius: 16px;
+      padding: 12px 14px;
+    }
+    .step h3 { font-size: 16px; margin-bottom: 6px; }
+    .step.active { border-color: var(--moon); box-shadow: 0 0 0 1px rgba(232,195,106,.25); }
+    .matrix {
+      display: inline-grid;
+      grid-template-columns: repeat(2, 4.2em);
+      gap: 4px;
+      padding: 8px 10px;
+      border-left: 2px solid var(--jade);
+      border-right: 2px solid var(--jade);
+      border-radius: 8px;
+      vertical-align: middle;
+      background: rgba(94,234,212,.05);
+    }
+    .matrix b {
+      display: block;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      color: var(--moon-soft);
+      font-size: 13px;
+    }
+    .matrix.fade-row-0 b:nth-child(-n+2) { opacity: .45; }
+    .matrix.fade-row-1 b:nth-child(n+3) { opacity: .45; }
+    .kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .tiny-lab { font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; }
+    .why-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(94,234,212,.08);
+      color: #ccfbf1;
+      font-size: 14px;
+    }
+    .preset-btns button[aria-pressed="true"] { box-shadow: 0 0 0 2px #2a210c, 0 0 0 4px var(--jade); }
+
+    footer { margin-top: 48px; color: var(--dim); font-size: 13px; border-top: 1px solid var(--line); padding-top: 18px; }
+
+    @media (max-width: 860px) {
+      .hero, .grid-2, .grid-3, .kv-grid { grid-template-columns: 1fr; }
+      .nav { display: none; }
+      .bar-row { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .bar-fill, .cell { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand"><span class="moon-dot"></span>Kimi Linear · 月光笔记本</div>
+      <nav class="nav" aria-label="章节">
+        <a href="#why">为什么慢</a>
+        <a href="#linear">线性记忆</a>
+        <a href="#delta">Delta 改错</a>
+        <a href="#kda">通道遗忘</a>
+        <a href="#formula">公式推导</a>
+        <a href="#hybrid">3:1 混合</a>
+        <a href="#results">成绩单</a>
+        <a href="#quiz">自测</a>
+      </nav>
+    </header>
+
+    <section class="hero" id="top">
+      <div>
+        <div class="section-kicker">arXiv 2510.26692 · Moonshot AI</div>
+        <h1>一本不会越翻越厚的笔记，怎么比整本原书记得更准？</h1>
+        <p class="lede">
+          这篇论文提出 <strong>Kimi Linear</strong>：用更会「改错、会遗忘」的线性注意力
+          <strong>KDA</strong>，再每隔三层插一层完整注意力。
+          同样训练配方下，它第一次在短文、长文和强化学习里都超过了全注意力，
+          还把 KV 缓存最多砍掉 75%，百万字解码最多快 6 倍。
+        </p>
+        <div class="meta">
+          <span class="chip">论文：Kimi Linear</span>
+          <span class="chip">核心模块：KDA</span>
+          <span class="chip">模型：48B 总参 / 3B 激活</span>
+          <span class="chip">混合比 3:1</span>
+        </div>
+        <p class="muted">先用旋钮建立直觉；想知道公式为什么长这样，滑到「公式推导」，那里有逐步推导和一个 2×2 计算器。</p>
+      </div>
+      <aside class="hero-card">
+        <p class="muted" style="margin-bottom:10px">先记住四个数字，后面会反复出现：</p>
+        <div class="stat-grid">
+          <div class="stat"><b>75%</b><span>KV cache 最多少这么多</span></div>
+          <div class="stat"><b>6.3×</b><span>1M 上下文解码吞吐</span></div>
+          <div class="stat"><b>51.0</b><span>MMLU-Pro（4k）超过 MLA 47.2</span></div>
+          <div class="stat"><b>84.3</b><span>RULER 128k，同时快 3.98×</span></div>
+        </div>
+      </aside>
+    </section>
+
+    <section id="why">
+      <div class="section-kicker">01 · 先看贵在哪</div>
+      <h2>普通 Attention 像每次答题都把整本书复印一遍</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>大模型读一段话时，每个新词都要回头看前面所有词，问：「谁和我最相关？」这叫 <strong>softmax 全注意力</strong>。</p>
+          <p>它有两个账单：</p>
+          <p><strong style="color:var(--rose)">计算账单</strong>：长度变成 2 倍，两两比较大约变成 4 倍，也就是平方增长。</p>
+          <p><strong style="color:var(--rose)">内存账单</strong>：每个词都要存一份 Key/Value，这就是 KV cache。上下文越长，显存越涨，能同时服务的人就越少。</p>
+          <div class="callout">论文一开头就说：智能体、工具调用、强化学习都要「想很久」。全注意力会先被自己的账本拖死。</div>
+        </div>
+        <div class="card">
+          <label class="slider-lab" for="lenSlider"><span>上下文长度</span><span id="lenLabel">128K</span></label>
+          <input id="lenSlider" type="range" min="0" max="5" step="1" value="1" />
+          <p class="muted">拖动看三种「记账方式」的相对开销。数字按论文里的直觉缩放，用来建立数量级，不是逐 kernel 复现。</p>
+          <div class="bars" aria-live="polite">
+            <div class="bar-row"><span>全注意力</span><div class="bar-track"><div id="barFull" class="bar-fill full"></div></div><span id="numFull">—</span></div>
+            <div class="bar-row"><span>纯线性</span><div class="bar-track"><div id="barLin" class="bar-fill lin"></div></div><span id="numLin">—</span></div>
+            <div class="bar-row"><span>Kimi 混合</span><div class="bar-track"><div id="barHyb" class="bar-fill hyb"></div></div><span id="numHyb">—</span></div>
+          </div>
+          <p id="costNote" class="muted"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="linear">
+      <div class="section-kicker">02 · 换一种记账</div>
+      <h2>线性注意力：不再存整本书，只维护一本固定页数的笔记</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>线性注意力把「回头翻所有旧词」改成：</p>
+          <p><strong>每读一个新词，更新一张固定大小的记忆表 S，再拿当前问题去查这张表。</strong></p>
+          <p>S 的尺寸不随文章变长。解码时就像 RNN：读一个词，改一次笔记，输出一个词。时间和显存都接近常数。</p>
+          <p class="muted">代价也很直白：你丢掉了「精确翻到第 3842 行」的能力。历史被压缩进有限格子里，容易互相涂脏。</p>
+        </div>
+        <div class="card">
+          <p><strong>现场演示：</strong>同一句话，全注意力把每个词都钉在墙上；线性注意力只改笔记本上的 8 个格子。</p>
+          <div class="btn-row">
+            <button id="readNext" type="button">读下一个词</button>
+            <button id="resetRead" class="ghost" type="button">重来</button>
+          </div>
+          <div class="token-stream" id="tokenStream" aria-live="polite"></div>
+          <p class="muted" style="margin-top:10px">墙上的原句（会越来越长）</p>
+          <div class="token-stream" id="wall"></div>
+          <p class="muted" style="margin-top:10px">固定笔记本 S（格子数不变）</p>
+          <div class="notebook" id="notebook"></div>
+          <p id="readNote" class="muted"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="delta">
+      <div class="section-kicker">03 · 笔记要会改错</div>
+      <h2>Delta 规则：新事实来了，不是再贴一张纸，而是改掉旧条目</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>最早的线性注意力只做加法：<em>看见一对 (钥匙, 内容) 就往 S 上叠一层</em>。旧印象永远在，越叠越糊。</p>
+          <p><strong>DeltaNet</strong> 换了目标：把 S 当成一本可改的通讯录。如果钥匙「小明」以前对应「喜欢苹果」，现在对应「改吃橘子」，就按学习率 β 把旧映射往新映射推过去。</p>
+          <p><strong>Gated DeltaNet (GDN)</strong> 再加一个遗忘系数 α：整页笔记可以一起淡出，避免无限堆积。</p>
+          <div class="callout">KDA 继承这条「改错 + 遗忘」的路，但把「整页一起淡」改成「每个格子自己淡」。这是全文最关键的一步。</div>
+        </div>
+        <div class="card">
+          <p>点下面的事实，看三种记账法怎么对待同一把钥匙。</p>
+          <div class="btn-row">
+            <button type="button" data-fact="0">1. 小明喜欢苹果</button>
+            <button type="button" data-fact="1">2. 小红喜欢梨</button>
+            <button type="button" data-fact="2">3. 小明改吃橘子</button>
+            <button id="resetFacts" class="ghost" type="button">清空</button>
+          </div>
+          <table>
+            <thead><tr><th>方法</th><th>「小明」现在对应什么</th></tr></thead>
+            <tbody>
+              <tr><td>只加不改</td><td id="memAdd">（空）</td></tr>
+              <tr><td>Delta 改错</td><td id="memDelta">（空）</td></tr>
+              <tr><td>KDA 改错 + 分通道忘</td><td id="memKda">（空）</td></tr>
+            </tbody>
+          </table>
+          <p id="factNote" class="muted" style="margin-top:10px"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="kda">
+      <div class="section-kicker">04 · KDA 比 GDN 细在哪</div>
+      <h2>通道级遗忘：名字慢慢忘，语气词可以马上扔</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>把记忆表的每一列想成一个「频道」：有的频道爱记专有名词，有的爱记语气，有的爱记位置远近。</p>
+          <p><strong>GDN / Mamba2</strong>：一个注意力头共用一个遗忘开关，整头一起淡。</p>
+          <p><strong>KDA</strong>：每个频道自己的 α。论文把它写成对角阵 <code>Diag(α)</code>，再接上 Delta 的秩一改写。</p>
+          <p>好处有两层：有限的 RNN 内存用得更精；通道各自衰减，也相当于学出一种「可学习的位置感」，所以后面的 MLA 层可以不再加 RoPE（NoPE）。</p>
+          <p class="muted">工程上，KDA 没有用最一般的 DPLR 转移矩阵，而是绑在 key 上的特化版：表达力接近，算子大约快一倍，还更贴近经典 delta 规则。</p>
+        </div>
+        <div class="card">
+          <div class="btn-row">
+            <button id="modeGdn" type="button" aria-pressed="false">GDN：整头一起淡</button>
+            <button id="modeKda" type="button" aria-pressed="true">KDA：每通道自己淡</button>
+            <button id="tickForget" class="ghost" type="button">时间走一步</button>
+            <button id="resetForget" class="ghost" type="button">重置</button>
+          </div>
+          <label class="slider-lab" for="globalDecay"><span>整头遗忘（GDN 用）</span><span id="globalDecayVal">0.70</span></label>
+          <input id="globalDecay" type="range" min="40" max="95" value="70" />
+          <div id="channelBox"></div>
+          <p id="forgetNote" class="muted"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="formula">
+      <div class="section-kicker">05 · 公式为什么这么写</div>
+      <h2>KDA 不是拍出来的：先定「查钥匙要得到内容」，再对损失做一步梯度</h2>
+      <div class="card">
+        <p>论文公式 (1) 是这一整层的心脏。符号先对上号：<strong>S</strong> 是固定大小的记忆表，形状 <em>d<sub>k</sub> × d<sub>v</sub></em>（实验里常是 128×128）。<strong>行</strong>是钥匙频道，<strong>列</strong>是写入的内容维度。</p>
+        <div class="formula">
+          S<sub>t</sub> = ( I − β<sub>t</sub> k<sub>t</sub> k<sub>t</sub><sup>⊤</sup> ) Diag(α<sub>t</sub>) S<sub>t−1</sub> + β<sub>t</sub> k<sub>t</sub> v<sub>t</sub><sup>⊤</sup>
+          <br />o<sub>t</sub> = S<sub>t</sub><sup>⊤</sup> q<sub>t</sub>
+          <span class="why">左边：先按通道淡化旧笔记，再沿这把钥匙擦旧写新。右边：用问题 q 去查这张表。</span>
+        </div>
+        <p class="muted">下面按「想要什么 → 损失是什么 → 梯度长什么样 → 为什么先乘 Diag(α)」推一遍。推完可以用右侧 2×2 计算器对数字。</p>
+      </div>
+
+      <div class="grid-2" style="margin-top:16px">
+        <div class="card">
+          <div class="step-list">
+            <article class="step" id="whyStep0">
+              <h3>① 先规定通讯录怎么用</h3>
+              <p>我们希望：<strong>拿钥匙 k 去查，读出的内容接近这次的 v</strong>。查表的动作就是</p>
+              <div class="formula">读出 = S<sup>⊤</sup> k<span class="why">S 的每一行是一个频道存的内容；k 说「各频道各听多少」。所以是 S 转置乘 k，不是 S 乘 k。</span></div>
+              <p>只加不改的线性注意力写成 S ← S + k v<sup>⊤</sup>。它永远叠纸，从不检查「查出来对不对」，所以旧事实改不掉。</p>
+            </article>
+            <article class="step" id="whyStep1">
+              <h3>② 把「查错了」写成一个数</h3>
+              <p>DeltaNet 的目标不是「多叠一层」，而是让读出贴近 v：</p>
+              <div class="formula">L(S) = ½ ‖ S<sup>⊤</sup> k − v ‖²<span class="why">这就是重建误差。查出来和要记的内容差多少，差的平方就是损失。</span></div>
+              <p>一维直觉：如果只有一个数 S，且 k=1，损失就是 ½(S−v)²。下一步要对 S 做梯度下降，S 会滑向 v。</p>
+            </article>
+            <article class="step" id="whyStep2">
+              <h3>③ 对 S 求梯度，擦除项自己长出来</h3>
+              <p>矩阵求导的结果是 ∇<sub>S</sub> L = k (S<sup>⊤</sup> k − v)<sup>⊤</sup>。按学习率 β 走一步：</p>
+              <div class="formula">
+                S ← S − β k (S<sup>⊤</sup> k − v)<sup>⊤</sup>
+                <br />= ( I − β k k<sup>⊤</sup> ) S + β k v<sup>⊤</sup>
+                <span class="why">第一项：沿 k 方向把旧记忆按 β 擦淡，和 k 垂直的部分不动。第二项：把新内容 v 写到这把钥匙上。</span>
+              </div>
+              <p>论文还对 q、k 做 <strong>L2 归一化</strong>，于是 ‖k‖=1。这时用同一把钥匙再查一次，会得到非常干净的插值：</p>
+              <div class="formula">S<sub>new</sub><sup>⊤</sup> k = (1−β) S<sup>⊤</sup> k + β v<span class="why">β=1：这把钥匙完全改成新事实。β=0：这把钥匙原样不动。其他钥匙（和 k 垂直）几乎不受影响。这就是「改错」而不是「乱涂」。 </span></div>
+            </article>
+            <article class="step" id="whyStep3">
+              <h3>④ 为什么先乘 Diag(α)，而不是一个总开关</h3>
+              <p>GDN 用标量 α 乘整张表：所有频道一起淡。KDA 把这一步换成对角阵，并且<strong>先淡化，再做上面的一步 SGD</strong>（论文 Table 7 的注：在衰减后的 Ŝ 上做梯度）：</p>
+              <div class="formula">
+                Ŝ = Diag(α) S
+                <br />S<sub>t</sub> = ( I − β k k<sup>⊤</sup> ) Ŝ + β k v<sup>⊤</sup>
+                <span class="why">Diag(α)S 是按行缩放：第 i 个钥匙频道乘 α<sub>i</sub>。名字频道 α≈1，语气频道 α≈0.3。标量 α 可以提到括号两边；对角阵不能随便换序，所以公式里 Diag(α) 必须贴在 S 左边。</span>
+              </div>
+              <p>展开就是论文 §6.2 的受限 DPLR：</p>
+              <div class="formula">
+                S<sub>t</sub> = ( Diag(α) − β k (k ⊙ α)<sup>⊤</sup> ) S + β k v<sup>⊤</sup>
+                <span class="why">一般 DPLR 是 (D − a b<sup>⊤</sup>)S。KDA 把 a、b 都绑在 k 上，少做若干次分块矩阵乘，算子大约快一倍，也更贴近经典 delta 规则。</span>
+              </div>
+            </article>
+            <article class="step" id="whyStep4">
+              <h3>⑤ 读出为什么是 S<sup>⊤</sup> q，它和 RoPE 有什么关系</h3>
+              <p>更新只维护表；真正回答问题时用 q 去查。把递推展开（论文公式 12）：</p>
+              <div class="formula">
+                o<sub>t</sub> = Σ<sub>j≤t</sub> [ q<sub>t</sub><sup>⊤</sup> ( Π<sub>s=j+1</sub><sup>t</sup> Diag(α<sub>s</sub>)(I − β<sub>s</sub> k<sub>s</sub>k<sub>s</sub><sup>⊤</sup>) ) k<sub>j</sub> ] v<sub>j</sub>
+                <span class="why">全注意力是 q·k 后做 softmax。这里用「从 j 走到 t 的一串转移矩阵」代替固定的相对位置旋转。转移是数据相关的，所以 KDA 自己就能编码远近；MLA 层才可以 NoPE。</span>
+              </div>
+              <p>训练时不能一个 token 一个 token 串着算，才有后面的分块（chunk）算法：把一段里的一串秩一更新收成矩阵乘。那是为了跑得快，不改变上面这条更新的数学含义。</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>2×2 计算器：改一个旋钮，看查询结果怎么变</h3>
+          <p class="muted">两行 = 两个钥匙频道，两列 = 内容的两个数。默认故事：频道 1 原先记着偏「苹果」的向量，现在要用几乎指向频道 1 的钥匙，写入「橘子」。</p>
+          <div class="btn-row preset-btns" id="formulaPresets">
+            <button type="button" data-preset="replace" aria-pressed="true">完全改写</button>
+            <button type="button" data-preset="half">改一半</button>
+            <button type="button" data-preset="forget">只遗忘</button>
+            <button type="button" data-preset="ortho">换一把钥匙</button>
+          </div>
+          <p class="tiny-lab"><span>记忆表 S（左列/右列是内容维）</span><span>当前查询 Sᵀk</span></p>
+          <div class="kv-grid" style="margin:8px 0 12px">
+            <div id="matS" class="matrix" aria-label="当前 S"></div>
+            <div>
+              <div id="lookOld" class="formula" style="margin:0">旧查询：—</div>
+              <div id="lookNew" class="formula" style="margin:8px 0 0">新查询：—</div>
+            </div>
+          </div>
+          <label class="tiny-lab" for="k0"><span>钥匙 k₀（频道 1）</span><span id="k0v">1.00</span></label>
+          <input id="k0" type="range" min="-100" max="100" value="100" />
+          <label class="tiny-lab" for="k1"><span>钥匙 k₁（频道 2）</span><span id="k1v">0.00</span></label>
+          <input id="k1" type="range" min="-100" max="100" value="0" />
+          <label class="tiny-lab" for="v0"><span>新内容 v₀</span><span id="v0v">0.00</span></label>
+          <input id="v0" type="range" min="-100" max="100" value="0" />
+          <label class="tiny-lab" for="v1"><span>新内容 v₁</span><span id="v1v">100</span></label>
+          <input id="v1" type="range" min="-100" max="100" value="100" />
+          <label class="tiny-lab" for="a0"><span>α₀ 频道 1 存活</span><span id="a0v">1.00</span></label>
+          <input id="a0" type="range" min="0" max="100" value="100" />
+          <label class="tiny-lab" for="a1"><span>α₁ 频道 2 存活</span><span id="a1v">1.00</span></label>
+          <input id="a1" type="range" min="0" max="100" value="100" />
+          <label class="tiny-lab" for="beta"><span>β 改写力度</span><span id="betav">1.00</span></label>
+          <input id="beta" type="range" min="0" max="100" value="100" />
+          <label class="tiny-lab"><span><input id="l2k" type="checkbox" checked /> 先对 k 做 L2 归一化（论文默认）</span></label>
+          <div class="btn-row">
+            <button id="applyKda" type="button">应用一次更新</button>
+            <button id="resetKda" class="ghost" type="button">重置笔记本</button>
+          </div>
+          <div id="formulaTrace" class="formula"></div>
+          <p id="formulaWhy" class="why-box"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="hybrid">
+      <div class="section-kicker">06 · 为什么还要留几层「翻原书」</div>
+      <h2>3 层 KDA + 1 层 MLA：又快又准的折中</h2>
+      <div class="card">
+        <p>纯线性模型再聪明，也难保证「精确找回原文某处」。Kimi Linear 的做法很朴素：<strong>按层交错</strong>，每 3 个 KDA 层插 1 个完整 MLA 层。</p>
+        <p>KDA 负责日常压缩、位置感和大部分计算；MLA 负责偶尔把全局信息重新对齐。论文消融里，3:1 的验证困惑度最好；再稀疏到 7:1、15:1，训练还能跟上，泛化会掉。</p>
+        <div class="btn-row ratio-btns" id="ratioBtns">
+          <button type="button" data-ratio="0:1">0:1 纯 MLA</button>
+          <button type="button" data-ratio="1:1">1:1</button>
+          <button type="button" data-ratio="3:1" aria-pressed="true">3:1 论文选用</button>
+          <button type="button" data-ratio="7:1">7:1</button>
+          <button type="button" data-ratio="15:1">15:1</button>
+        </div>
+        <div class="layer-row" id="layerRow" aria-live="polite"></div>
+        <div class="grid-3">
+          <div class="stat"><b id="pplTrain">9.23</b><span>训练 PPL（越低越好）</span></div>
+          <div class="stat"><b id="pplVal">5.65</b><span>验证 PPL</span></div>
+          <div class="stat"><b id="kvSave">约 75%</b><span>相对纯 MLA 的 KV 节省</span></div>
+        </div>
+        <p id="ratioNote" class="muted" style="margin-top:12px"></p>
+      </div>
+    </section>
+
+    <section id="arch">
+      <div class="section-kicker">07 · 一层里面还有哪些零件</div>
+      <h2>KDA 层不是只有一个公式，周围还有短卷积和门</h2>
+      <div class="grid-3">
+        <div class="card">
+          <h3>短卷积 + Swish</h3>
+          <p>Q/K/V 先过一层很短的卷积，再激活。它负责「左邻右舍」的局部语法，减轻笔记本记细节的负担。</p>
+        </div>
+        <div class="card">
+          <h3>Q/K 做 L2 归一化</h3>
+          <p>让 ‖k‖=1，于是 (I−βkkᵀ) 的特征值只有 1 和 1−β，不会炸。这时「再查一次」精确等于 (1−β)×旧读出 + β×新内容。</p>
+        </div>
+        <div class="card">
+          <h3>Sigmoid 输出门</h3>
+          <p>写回残差前再滤一遍。论文发现它比不用门、也比 GDN 常用的 swish 门更好，还能减轻 attention sink。</p>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:14px">整网还是 Moonlight 那套 MoE：256 个专家里激活 8 个（含 1 个共享专家），所以是 48B 总参数、约 3B 激活。第一层保持稠密，训练更稳。</p>
+    </section>
+
+    <section id="results">
+      <div class="section-kicker">08 · 成绩单（公平对比：同一套 1.4T 配方）</div>
+      <h2>短文更强，长文更强，强化学习也爬得更快</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>预训练（Base）摘录</h3>
+          <table>
+            <thead><tr><th>任务</th><th>MLA</th><th>GDN-H</th><th>Kimi Linear</th></tr></thead>
+            <tbody>
+              <tr><td>MMLU</td><td>71.6</td><td>72.2</td><td class="best">73.8</td></tr>
+              <tr><td>MMLU-Pro</td><td>47.2</td><td>47.9</td><td class="best">51.0</td></tr>
+              <tr><td>BBH</td><td>71.6</td><td>70.6</td><td class="best">72.9</td></tr>
+              <tr><td>GSM8K</td><td>83.7</td><td>81.7</td><td class="best">83.9</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3>128k 长上下文平均</h3>
+          <table>
+            <thead><tr><th>模型</th><th>RULER</th><th>综合平均</th></tr></thead>
+            <tbody>
+              <tr><td>MLA</td><td>81.3</td><td>52.2</td></tr>
+              <tr><td>GDN-H</td><td>80.5</td><td>51.2</td></tr>
+              <tr><td>Kimi Linear (RoPE)</td><td>78.8</td><td>51.8</td></tr>
+              <tr><td>Kimi Linear (NoPE)</td><td class="best">84.3</td><td class="best">54.5</td></tr>
+            </tbody>
+          </table>
+          <p class="muted">位置信息交给 KDA，MLA 用 NoPE，长文外推比「两边都加 RoPE」更稳。</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <p>指令微调后，Kimi Linear 在 MMLU-Pro、GPQA-Diamond、AIME 2025、LiveCodeBench 上仍多半领先。数学强化学习曲线从一开始就比 MLA 爬得更陡。</p>
+        <p>速度上：预填充在 1M 大约比 MLA 快 2.9×；解码在大 batch、1M 上下文可到 6.3×（论文图 1b：1.84ms vs 11.48ms TPOT）。KDA kernel 本身也大约比通用 DPLR 快一倍。</p>
+        <p class="muted">最终公开权重用了 5.7T token、支持到 1M 上下文；上面这些公平对比用的是对齐的 1.4T 实验。</p>
+      </div>
+    </section>
+
+    <section id="quiz">
+      <div class="section-kicker">09 · 合上书考自己</div>
+      <h2>七道题，看你有没有把故事串起来</h2>
+      <div class="card quiz" id="quizBox"></div>
+      <p class="score" id="quizScore"></p>
+    </section>
+
+    <section>
+      <div class="section-kicker">带走的一句话</div>
+      <div class="card">
+        <h2>Kimi Linear = 会改错的分通道笔记本 + 偶尔翻原书</h2>
+        <p>全注意力精确但账单按平方涨。线性注意力便宜，但以前不够聪明。KDA 让笔记本按频道遗忘、按 Delta 改错；3:1 的 MLA 兜住精确检索。于是第一次在公平对比里，混合线性架构在短、长、RL 三条线上都赢了全注意力。</p>
+        <p>
+          原文：<a href="https://arxiv.org/abs/2510.26692" target="_blank" rel="noreferrer">arXiv:2510.26692</a>
+          · 讲解页对应的论文站：<a href="https://papers.cool/arxiv/2510.26692" target="_blank" rel="noreferrer">papers.cool</a>
+          · 模型：<a href="https://huggingface.co/moonshotai/Kimi-Linear-48B-A3B-Instruct" target="_blank" rel="noreferrer">Hugging Face</a>
+        </p>
+      </div>
+    </section>
+
+    <footer>
+      数字与结论均来自论文正文与表格，交互条是为建立直觉做的示意，不是官方 kernel 计时复现。
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      const lengths = [
+        { label: "4K", t: 4 },
+        { label: "128K", t: 128 },
+        { label: "256K", t: 256 },
+        { label: "512K", t: 512 },
+        { label: "1M", t: 1024 },
+        { label: "再想象 2M", t: 2048 }
+      ];
+
+      const lenSlider = document.getElementById("lenSlider");
+      const lenLabel = document.getElementById("lenLabel");
+      const barFull = document.getElementById("barFull");
+      const barLin = document.getElementById("barLin");
+      const barHyb = document.getElementById("barHyb");
+      const numFull = document.getElementById("numFull");
+      const numLin = document.getElementById("numLin");
+      const numHyb = document.getElementById("numHyb");
+      const costNote = document.getElementById("costNote");
+
+      function renderCost() {
+        const item = lengths[Number(lenSlider.value)] || lengths[0];
+        const t = item.t;
+        const full = t * t;
+        const lin = t * 12;
+        const hyb = full * 0.25 + lin * 0.75;
+        const peak = Math.max(full, lin, hyb, 1);
+        lenLabel.textContent = item.label;
+        barFull.style.width = (100 * full / peak) + "%";
+        barLin.style.width = Math.max(4, 100 * lin / peak) + "%";
+        barHyb.style.width = Math.max(6, 100 * hyb / peak) + "%";
+        numFull.textContent = "×" + Math.round(full / 16);
+        numLin.textContent = "×" + Math.round(lin / 16);
+        numHyb.textContent = "×" + Math.round(hyb / 16);
+        if (t >= 1024) {
+          costNote.textContent = "到百万上下文，论文测到混合模型解码 TPOT 约 1.84ms，MLA 约 11.48ms，大约 6.3 倍。KV 因为 3/4 层不再按长度存，最多少 75%。";
+        } else if (t >= 128) {
+          costNote.textContent = "从 128k 起，预填充已经明显拉开。论文在 RULER 128k 上：Kimi Linear 84.3 分，同时大约 3.98 倍加速。";
+        } else {
+          costNote.textContent = "短上下文时三种方案速度接近。论文强调：即使在 4k，Kimi Linear 的 MMLU-Pro 也更高（51.0 vs MLA 47.2），不是「只在长文投机」。";
+        }
+      }
+      lenSlider.addEventListener("input", renderCost);
+      renderCost();
+
+      const sentence = ["今天", "小明", "在", "图书馆", "找到", "那本", "失踪的", "笔记"];
+      let readIndex = 0;
+      const tokenStream = document.getElementById("tokenStream");
+      const wall = document.getElementById("wall");
+      const notebook = document.getElementById("notebook");
+      const readNote = document.getElementById("readNote");
+
+      function makeCells() {
+        notebook.innerHTML = "";
+        for (let i = 0; i < 8; i += 1) {
+          const cell = document.createElement("div");
+          cell.className = "cell";
+          cell.id = "cell-" + i;
+          cell.textContent = "空格子 " + (i + 1);
+          notebook.appendChild(cell);
+        }
+      }
+
+      function paintTokens() {
+        tokenStream.innerHTML = "";
+        sentence.forEach(function (word, idx) {
+          const el = document.createElement("span");
+          el.className = "tok" + (idx === readIndex ? " now" : "");
+          el.textContent = word;
+          tokenStream.appendChild(el);
+        });
+      }
+
+      function renderRead() {
+        paintTokens();
+        wall.innerHTML = "";
+        sentence.slice(0, readIndex).forEach(function (word) {
+          const el = document.createElement("span");
+          el.className = "tok";
+          el.textContent = word;
+          wall.appendChild(el);
+        });
+        const cells = notebook.querySelectorAll(".cell");
+        cells.forEach(function (cell, idx) {
+          cell.classList.remove("hot");
+          if (readIndex === 0) {
+            cell.textContent = "空格子 " + (idx + 1);
+            return;
+          }
+          const mapped = sentence[Math.min(readIndex - 1, sentence.length - 1)];
+          const mix = sentence.slice(0, readIndex).filter(function (_, i) { return i % 8 === idx; });
+          if (mix.length) {
+            cell.textContent = "压缩：" + mix.join(" · ");
+            if (idx === (readIndex - 1) % 8) cell.classList.add("hot");
+          } else {
+            cell.textContent = "等待写入";
+          }
+        });
+        if (readIndex === 0) {
+          readNote.textContent = "还没开始。墙上是空的，笔记本也是空的。";
+        } else if (readIndex < sentence.length) {
+          readNote.textContent = "墙上已经钉了 " + readIndex + " 个词；笔记本始终只有 8 格，新词会覆盖/混进对应格子。";
+        } else {
+          readNote.textContent = "读完了。墙上 8 个词全在；笔记本还是 8 格。再长十倍，墙会变成 80 个词，格子数仍然是 8。";
+        }
+      }
+
+      document.getElementById("readNext").addEventListener("click", function () {
+        if (readIndex < sentence.length) readIndex += 1;
+        renderRead();
+      });
+      document.getElementById("resetRead").addEventListener("click", function () {
+        readIndex = 0;
+        renderRead();
+      });
+      makeCells();
+      renderRead();
+
+      const facts = [
+        { who: "小明", what: "喜欢苹果", detail: "第一次写入「小明」。" },
+        { who: "小红", what: "喜欢梨", detail: "另一把钥匙，互不影响。" },
+        { who: "小明", what: "改吃橘子", detail: "同一把钥匙出现了新事实。" }
+      ];
+      const memory = { add: {}, delta: {}, kda: {} };
+
+      function describe(map, key) {
+        const hit = map[key];
+        if (!hit) return "（还没写过）";
+        if (Array.isArray(hit)) return hit.join(" + ") + "（叠在一起，变糊）";
+        return hit;
+      }
+
+      function renderFacts() {
+        document.getElementById("memAdd").textContent = describe(memory.add, "小明");
+        document.getElementById("memDelta").textContent = describe(memory.delta, "小明");
+        document.getElementById("memKda").textContent = describe(memory.kda, "小明");
+      }
+
+      document.querySelectorAll("[data-fact]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const fact = facts[Number(btn.getAttribute("data-fact"))];
+          if (!memory.add[fact.who]) memory.add[fact.who] = [];
+          memory.add[fact.who].push(fact.what);
+          memory.delta[fact.who] = fact.what;
+          memory.kda[fact.who] = fact.what + (fact.who === "小明" && fact.what.indexOf("橘子") >= 0 ? "；语气频道已淡出" : "");
+          document.getElementById("factNote").textContent = fact.detail +
+            (fact.who === "小明" && fact.what.indexOf("橘子") >= 0
+              ? " 只加法会得到「喜欢苹果 + 改吃橘子」；Delta / KDA 会改写成最新事实。"
+              : "");
+          renderFacts();
+        });
+      });
+      document.getElementById("resetFacts").addEventListener("click", function () {
+        memory.add = {}; memory.delta = {}; memory.kda = {};
+        document.getElementById("factNote").textContent = "通讯录已清空。";
+        renderFacts();
+      });
+      renderFacts();
+
+      const channels = [
+        { name: "专有名词", kda: 0.92, value: 1 },
+        { name: "数字与日期", kda: 0.88, value: 1 },
+        { name: "句法骨架", kda: 0.80, value: 1 },
+        { name: "远距离位置", kda: 0.74, value: 1 },
+        { name: "语气词", kda: 0.45, value: 1 },
+        { name: "重复套话", kda: 0.32, value: 1 }
+      ];
+      let forgetMode = "kda";
+      const channelBox = document.getElementById("channelBox");
+      const globalDecay = document.getElementById("globalDecay");
+
+      function paintChannels() {
+        channelBox.innerHTML = "";
+        channels.forEach(function (ch) {
+          const wrap = document.createElement("div");
+          wrap.className = "channel";
+          wrap.innerHTML = '<div class="name"><span>' + ch.name + "</span><span>" +
+            Math.round(ch.value * 100) + "%</span></div><div class=\"life\"><i style=\"transform:scaleX(" +
+            ch.value + ')"></i></div>';
+          channelBox.appendChild(wrap);
+        });
+        document.getElementById("forgetNote").textContent = forgetMode === "gdn"
+          ? "GDN：六个频道被同一个 α 乘一遍，重要的名字和废话一起变淡。"
+          : "KDA：名字还很亮，套话已经快没了。有限内存被留给更值得留的频道。";
+      }
+
+      function setMode(mode) {
+        forgetMode = mode;
+        document.getElementById("modeGdn").setAttribute("aria-pressed", mode === "gdn" ? "true" : "false");
+        document.getElementById("modeKda").setAttribute("aria-pressed", mode === "kda" ? "true" : "false");
+        paintChannels();
+      }
+
+      document.getElementById("modeGdn").addEventListener("click", function () { setMode("gdn"); });
+      document.getElementById("modeKda").addEventListener("click", function () { setMode("kda"); });
+      globalDecay.addEventListener("input", function () {
+        document.getElementById("globalDecayVal").textContent = (Number(globalDecay.value) / 100).toFixed(2);
+      });
+      document.getElementById("tickForget").addEventListener("click", function () {
+        const g = Number(globalDecay.value) / 100;
+        channels.forEach(function (ch) {
+          ch.value = Math.max(0.02, ch.value * (forgetMode === "gdn" ? g : ch.kda));
+        });
+        paintChannels();
+      });
+      document.getElementById("resetForget").addEventListener("click", function () {
+        channels.forEach(function (ch) { ch.value = 1; });
+        paintChannels();
+      });
+      setMode("kda");
+
+      const ratioData = {
+        "0:1": { train: "9.45", val: "5.77", kv: "0%", note: "纯 MLA。验证并不最好，推理时 KV 全量增长，长文最贵。" },
+        "1:1": { train: "9.29", val: "5.66", kv: "约 50%", note: "一半层仍是全注意力，验证接近 3:1，但推理开销明显更大。" },
+        "3:1": { train: "9.23", val: "5.65", kv: "约 75%", note: "论文最终比例：训练和验证都最好，速度与质量的甜点。" },
+        "7:1": { train: "9.23", val: "5.70", note: "训练还能咬住，验证开始变差。检索层太少，长文容易虚。" , kv: "约 87%" },
+        "15:1": { train: "9.34", val: "5.82", kv: "约 94%", note: "几乎纯线性。便宜，但验证最差，精确找回最吃力。" }
+      };
+
+      function renderRatio(key) {
+        const data = ratioData[key];
+        const row = document.getElementById("layerRow");
+        row.innerHTML = "";
+        const parts = key.split(":").map(Number);
+        const kdaCount = parts[0];
+        const mlaCount = parts[1];
+        const seq = [];
+        if (kdaCount === 0) seq.push("MLA");
+        else {
+          for (let i = 0; i < kdaCount; i += 1) seq.push("KDA");
+          for (let j = 0; j < mlaCount; j += 1) seq.push("MLA");
+        }
+        seq.forEach(function (name) {
+          const el = document.createElement("div");
+          el.className = "layer " + name.toLowerCase();
+          el.textContent = name;
+          row.appendChild(el);
+        });
+        document.getElementById("pplTrain").textContent = data.train;
+        document.getElementById("pplVal").textContent = data.val;
+        document.getElementById("kvSave").textContent = data.kv;
+        document.getElementById("ratioNote").textContent = data.note;
+        document.querySelectorAll("#ratioBtns button").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-ratio") === key ? "true" : "false");
+        });
+      }
+      document.querySelectorAll("#ratioBtns button").forEach(function (btn) {
+        btn.addEventListener("click", function () { renderRatio(btn.getAttribute("data-ratio")); });
+      });
+      renderRatio("3:1");
+
+      const initS = [[1, 0.2], [0.3, 0.8]];
+      let memoryS = [[1, 0.2], [0.3, 0.8]];
+      const formulaIds = ["k0", "k1", "v0", "v1", "a0", "a1", "beta", "l2k"];
+
+      function fmt(n) {
+        return (Math.round(n * 1000) / 1000).toFixed(3).replace(/0+$/, "").replace(/\.$/, ".0");
+      }
+      function renderMatrix(el, M, fadeRow) {
+        el.className = "matrix" + (fadeRow === 0 ? " fade-row-0" : fadeRow === 1 ? " fade-row-1" : "");
+        el.innerHTML = "<b>" + fmt(M[0][0]) + "</b><b>" + fmt(M[0][1]) + "</b><b>" + fmt(M[1][0]) + "</b><b>" + fmt(M[1][1]) + "</b>";
+      }
+      function lookup(S, k) {
+        return [S[0][0] * k[0] + S[1][0] * k[1], S[0][1] * k[0] + S[1][1] * k[1]];
+      }
+      function readFormulaInputs() {
+        const rawK = [Number(document.getElementById("k0").value) / 100, Number(document.getElementById("k1").value) / 100];
+        const v = [Number(document.getElementById("v0").value) / 100, Number(document.getElementById("v1").value) / 100];
+        const a = [Number(document.getElementById("a0").value) / 100, Number(document.getElementById("a1").value) / 100];
+        const beta = Number(document.getElementById("beta").value) / 100;
+        const useL2 = document.getElementById("l2k").checked;
+        const nrm = Math.hypot(rawK[0], rawK[1]);
+        let k = rawK.slice();
+        let kNote = "未归一化";
+        if (useL2) {
+          if (nrm < 1e-8) {
+            k = [0, 0];
+            kNote = "k 太接近 0，无法归一化，本次当作零钥匙";
+          } else {
+            k = [rawK[0] / nrm, rawK[1] / nrm];
+            kNote = "‖k‖=1";
+          }
+        }
+        return { rawK: rawK, k: k, v: v, a: a, beta: beta, nrm: nrm, kNote: kNote };
+      }
+      function kdaStep(S, inp) {
+        const faded = [[inp.a[0] * S[0][0], inp.a[0] * S[0][1]], [inp.a[1] * S[1][0], inp.a[1] * S[1][1]]];
+        const oldL = lookup(faded, inp.k);
+        const kk00 = inp.k[0] * inp.k[0];
+        const kk01 = inp.k[0] * inp.k[1];
+        const kk11 = inp.k[1] * inp.k[1];
+        const Iminus = [
+          [1 - inp.beta * kk00, -inp.beta * kk01],
+          [-inp.beta * kk01, 1 - inp.beta * kk11]
+        ];
+        const erased = [
+          [Iminus[0][0] * faded[0][0] + Iminus[0][1] * faded[1][0], Iminus[0][0] * faded[0][1] + Iminus[0][1] * faded[1][1]],
+          [Iminus[1][0] * faded[0][0] + Iminus[1][1] * faded[1][0], Iminus[1][0] * faded[0][1] + Iminus[1][1] * faded[1][1]]
+        ];
+        const write = [
+          [inp.beta * inp.k[0] * inp.v[0], inp.beta * inp.k[0] * inp.v[1]],
+          [inp.beta * inp.k[1] * inp.v[0], inp.beta * inp.k[1] * inp.v[1]]
+        ];
+        const next = [
+          [erased[0][0] + write[0][0], erased[0][1] + write[0][1]],
+          [erased[1][0] + write[1][0], erased[1][1] + write[1][1]]
+        ];
+        return { faded: faded, oldL: oldL, next: next, newL: lookup(next, inp.k), theory: [ (1 - inp.beta) * oldL[0] + inp.beta * inp.v[0], (1 - inp.beta) * oldL[1] + inp.beta * inp.v[1] ] };
+      }
+      function explainFormula(inp, step) {
+        if (inp.nrm < 1e-8 && document.getElementById("l2k").checked) {
+          return "钥匙几乎是零向量，没有方向可以擦写。先把 k₀ 或 k₁ 拉开。";
+        }
+        const aligned = Math.abs(inp.k[0]) > 0.85 && Math.abs(inp.k[1]) < 0.35;
+        const ortho = Math.abs(inp.k[1]) > 0.85 && Math.abs(inp.k[0]) < 0.35;
+        if (inp.beta < 0.05 && inp.a[0] < 0.85) {
+          return "β≈0，所以几乎不改写，只看见 Diag(α) 在淡化频道。频道 1 乘了 " + fmt(inp.a[0]) + "，频道 2 乘了 " + fmt(inp.a[1]) + "。";
+        }
+        if (ortho) {
+          return "现在钥匙几乎指向频道 2。频道 1 那一行应该几乎不动（只受 α₀ 影响）。这就是 (I−βkkᵀ) 的几何：只擦与 k 平行的旧记忆。";
+        }
+        if (aligned && inp.beta > 0.95 && inp.a[0] > 0.95) {
+          return "k 对准频道 1，β=1：新查询应当几乎等于 v=[" + fmt(inp.v[0]) + ", " + fmt(inp.v[1]) + "]。旧的「苹果」被这把钥匙擦掉了。";
+        }
+        if (aligned && inp.beta > 0.4 && inp.beta < 0.7) {
+          return "β=" + fmt(inp.beta) + "，新查询应是旧读出和新内容的加权平均。对照下面「理论插值」，两者应几乎一样。";
+        }
+        return "新查询（用同一把归一化 k）在 ‖k‖=1 时应等于 (1−β)×淡化后的旧读出 + β×v。对不上时，先检查有没有勾选 L2。";
+      }
+      function paintFormulaLive() {
+        const inp = readFormulaInputs();
+        document.getElementById("k0v").textContent = fmt(inp.rawK[0]);
+        document.getElementById("k1v").textContent = fmt(inp.rawK[1]);
+        document.getElementById("v0v").textContent = fmt(inp.v[0]);
+        document.getElementById("v1v").textContent = fmt(inp.v[1]);
+        document.getElementById("a0v").textContent = fmt(inp.a[0]);
+        document.getElementById("a1v").textContent = fmt(inp.a[1]);
+        document.getElementById("betav").textContent = fmt(inp.beta);
+        const fadeRow = inp.a[0] < inp.a[1] - 0.15 ? 0 : inp.a[1] < inp.a[0] - 0.15 ? 1 : -1;
+        renderMatrix(document.getElementById("matS"), memoryS, fadeRow);
+        const step = kdaStep(memoryS, inp);
+        document.getElementById("lookOld").innerHTML = "淡化后查询 Ŝᵀk = [" + fmt(step.oldL[0]) + ", " + fmt(step.oldL[1]) + "]";
+        document.getElementById("lookNew").innerHTML = "若现在更新，新查询 = [" + fmt(step.newL[0]) + ", " + fmt(step.newL[1]) + "]";
+        document.getElementById("formulaTrace").innerHTML =
+          "k̂=[" + fmt(inp.k[0]) + ", " + fmt(inp.k[1]) + "]（" + inp.kNote + "）<br>" +
+          "Ŝ = Diag(α)S 后，沿 k 擦 " + fmt(inp.beta) + "、写入 βkvᵀ<br>" +
+          "理论插值 (1−β)Ŝᵀk + βv = [" + fmt(step.theory[0]) + ", " + fmt(step.theory[1]) + "]";
+        document.getElementById("formulaWhy").textContent = explainFormula(inp, step);
+      }
+      function setPreset(name) {
+        const map = {
+          replace: { k0: 100, k1: 0, v0: 0, v1: 100, a0: 100, a1: 100, beta: 100 },
+          half: { k0: 100, k1: 0, v0: 0, v1: 100, a0: 100, a1: 100, beta: 50 },
+          forget: { k0: 100, k1: 0, v0: 0, v1: 100, a0: 40, a1: 100, beta: 0 },
+          ortho: { k0: 0, k1: 100, v0: 80, v1: -20, a0: 100, a1: 100, beta: 100 }
+        };
+        const p = map[name];
+        if (!p) return;
+        Object.keys(p).forEach(function (id) { document.getElementById(id).value = String(p[id]); });
+        document.querySelectorAll("#formulaPresets button").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-preset") === name ? "true" : "false");
+        });
+        paintFormulaLive();
+      }
+      formulaIds.forEach(function (id) {
+        const el = document.getElementById(id);
+        el.addEventListener("input", paintFormulaLive);
+        el.addEventListener("change", paintFormulaLive);
+      });
+      document.querySelectorAll("#formulaPresets button").forEach(function (btn) {
+        btn.addEventListener("click", function () { setPreset(btn.getAttribute("data-preset")); });
+      });
+      document.getElementById("applyKda").addEventListener("click", function () {
+        const inp = readFormulaInputs();
+        if (inp.nrm < 1e-8 && document.getElementById("l2k").checked) {
+          paintFormulaLive();
+          return;
+        }
+        memoryS = kdaStep(memoryS, inp).next;
+        paintFormulaLive();
+        document.getElementById("lookNew").innerHTML = "已写入。现在 Sᵀk = [" + fmt(lookup(memoryS, inp.k)[0]) + ", " + fmt(lookup(memoryS, inp.k)[1]) + "]";
+      });
+      document.getElementById("resetKda").addEventListener("click", function () {
+        memoryS = [[initS[0][0], initS[0][1]], [initS[1][0], initS[1][1]]];
+        paintFormulaLive();
+      });
+      paintFormulaLive();
+
+      const questions = [
+        {
+          q: "上下文长度变成 2 倍时，全注意力的两两比较大约变成？",
+          options: ["大约 2 倍", "大约 4 倍", "几乎不变"],
+          a: 1
+        },
+        {
+          q: "线性注意力推理时，记忆表 S 的大小会随文章变长吗？",
+          options: ["会线性变长", "固定大小", "先变长再压缩成零"],
+          a: 1
+        },
+        {
+          q: "Delta 规则相对「只加不改」的线性注意力，核心差别是？",
+          options: ["把旧映射往新事实上改", "把 softmax 算得更准", "把专家数量加倍"],
+          a: 0
+        },
+        {
+          q: "KDA 相对 GDN，遗忘门细在哪里？",
+          options: ["每个样本一个门", "每个注意力头一个门", "每个特征通道一个门"],
+          a: 2
+        },
+        {
+          q: "Kimi Linear 论文选用的层比例是？",
+          options: ["1 层 KDA : 3 层 MLA", "3 层 KDA : 1 层 MLA", "全部 KDA，不用 MLA"],
+          a: 1
+        },
+        {
+          q: "在 ‖k‖=1 时，Delta / KDA 沿这把钥匙再查一次，读出等于？",
+          options: ["旧读出和新内容的 (1−β)、(β) 加权", "旧读出与新内容相加", "永远等于 0"],
+          a: 0
+        },
+        {
+          q: "公式里 Diag(α)S 为什么能「分通道遗忘」？",
+          options: ["它按行缩放，每一行是一个钥匙频道", "它把整张表乘同一个数", "它把 softmax 温度改了"],
+          a: 0
+        }
+      ];
+      const quizBox = document.getElementById("quizBox");
+      const answers = new Array(questions.length).fill(null);
+
+      function scoreQuiz() {
+        const done = answers.filter(function (x) { return x !== null; }).length;
+        const ok = answers.filter(function (x, i) { return x === questions[i].a; }).length;
+        document.getElementById("quizScore").textContent = done === 0
+          ? "还没作答。"
+          : "已答 " + done + " / " + questions.length + "，对 " + ok + " 题。" +
+            (ok === questions.length ? " 可以合上这篇讲解了。" : "");
+      }
+
+      questions.forEach(function (item, qi) {
+        const box = document.createElement("div");
+        box.className = "q";
+        const title = document.createElement("p");
+        title.textContent = (qi + 1) + ". " + item.q;
+        box.appendChild(title);
+        item.options.forEach(function (opt, oi) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = opt;
+          b.addEventListener("click", function () {
+            answers[qi] = oi;
+            Array.from(box.querySelectorAll("button")).forEach(function (el, idx) {
+              el.className = "";
+              if (answers[qi] === null) return;
+              if (idx === item.a) el.className = "correct";
+              else if (idx === oi && oi !== item.a) el.className = "wrong";
+            });
+            scoreQuiz();
+          });
+          box.appendChild(b);
+        });
+        quizBox.appendChild(box);
+      });
+      scoreQuiz();
+
+      const links = document.querySelectorAll(".nav a");
+      const sections = Array.from(links).map(function (a) {
+        return document.querySelector(a.getAttribute("href"));
+      });
+      function markNav() {
+        const y = window.scrollY + 120;
+        let current = 0;
+        sections.forEach(function (sec, idx) {
+          if (sec && sec.offsetTop <= y) current = idx;
+        });
+        links.forEach(function (a, idx) { a.classList.toggle("active", idx === current); });
+      }
+      window.addEventListener("scroll", markNav, { passive: true });
+      markNav();
+    })();
+  </script>
+</body>
+</html>
