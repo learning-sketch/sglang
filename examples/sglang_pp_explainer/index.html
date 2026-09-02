@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SGLang PP 导读 · 流水线怎么跑</title>
+  <meta name="description" content="交互讲解 SGLang 推理流水线并行：rank、切层、微批次环、P2P 与源码阅读路线。" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #061018;
+      --panel: #0f1a24;
+      --panel-2: #162433;
+      --line: rgba(56, 189, 248, 0.2);
+      --cyan: #38bdf8;
+      --mint: #5eead4;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --violet: #a78bfa;
+      --mist: #d5e2ee;
+      --dim: #8aa0b5;
+      --ok: #86efac;
+      --shadow: 0 22px 50px rgba(0, 0, 0, 0.35);
+      --radius: 20px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--mist);
+      font-family: "Noto Sans SC", "PingFang SC", sans-serif;
+      background:
+        radial-gradient(900px 500px at 8% -8%, rgba(56,189,248,.14), transparent 50%),
+        radial-gradient(700px 420px at 92% 0%, rgba(167,139,250,.1), transparent 46%),
+        var(--ink);
+      line-height: 1.7;
+    }
+    a { color: var(--cyan); }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 0 22px 80px; }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 12px 0;
+      background: linear-gradient(180deg, rgba(6,16,24,.97), rgba(6,16,24,.72) 70%, transparent);
+    }
+    .brand { font-weight: 800; color: #e8f6ff; display: flex; gap: 8px; align-items: center; }
+    .brand i { width: 14px; height: 14px; border-radius: 3px; background: linear-gradient(135deg, var(--cyan), var(--violet)); }
+    .nav { display: flex; flex-wrap: wrap; gap: 6px; }
+    .nav a {
+      color: var(--dim); text-decoration: none; font-size: 13px;
+      padding: 5px 9px; border-radius: 999px; border: 1px solid transparent;
+    }
+    .nav a.active, .nav a:hover { color: #e8f6ff; border-color: var(--line); background: rgba(56,189,248,.08); }
+    h1, h2, h3 { font-family: "Noto Serif SC", serif; color: #f3f8fc; margin: 0 0 10px; }
+    h1 { font-size: clamp(30px, 4.6vw, 48px); line-height: 1.2; }
+    section { padding: 40px 0 6px; }
+    .kicker { color: var(--mint); font-size: 12px; letter-spacing: .16em; text-transform: uppercase; margin-bottom: 8px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    p { margin: 0 0 10px; }
+    .muted { color: var(--dim); }
+    .callout {
+      border-left: 3px solid var(--cyan);
+      background: rgba(56,189,248,.08);
+      padding: 10px 12px; border-radius: 0 12px 12px 0; margin: 12px 0;
+    }
+    .warn {
+      border-left: 3px solid var(--rose);
+      background: rgba(251,113,133,.08);
+      padding: 10px 12px; border-radius: 0 12px 12px 0; margin: 12px 0;
+    }
+    button {
+      appearance: none; border: 0; cursor: pointer; font-family: inherit; font-weight: 700;
+      background: linear-gradient(180deg, #7dd3fc, #38bdf8); color: #062033;
+      border-radius: 999px; padding: 9px 14px;
+    }
+    button.ghost { background: transparent; color: #dbeafe; border: 1px solid var(--line); }
+    button[aria-pressed="true"] { box-shadow: 0 0 0 2px #062033, 0 0 0 4px var(--cyan); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    input[type="range"], input[type="text"], input[type="number"] { width: 100%; accent-color: var(--cyan); }
+    input[type="text"], input[type="number"] {
+      background: #0b1520; color: var(--mist); border: 1px solid var(--line);
+      border-radius: 10px; padding: 8px 10px; font-family: "JetBrains Mono", monospace;
+    }
+    label.lab { display: flex; justify-content: space-between; font-size: 13px; color: var(--dim); margin-top: 8px; }
+    code, .mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12.5px; }
+    .path {
+      display: inline-block; background: #0b1520; border: 1px solid var(--line);
+      border-radius: 8px; padding: 2px 7px; color: #bae6fd; word-break: break-all;
+    }
+    .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px; color: #bae6fd; }
+    .hero { display: grid; grid-template-columns: 1.2fr .8fr; gap: 20px; align-items: center; padding-top: 18px; }
+    .stat { background: #0b1520; border-radius: 14px; padding: 12px; border: 1px solid rgba(255,255,255,.05); }
+    .stat b { display: block; font-size: 22px; color: var(--cyan); }
+    .stat span { font-size: 12px; color: var(--dim); }
+    .stage-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+    .stage {
+      flex: 1 1 90px; min-width: 90px; border-radius: 14px; padding: 12px 8px; text-align: center;
+      border: 1px solid rgba(255,255,255,.08); font-weight: 700;
+    }
+    .stage.first { background: rgba(56,189,248,.14); color: #7dd3fc; }
+    .stage.mid { background: rgba(94,234,212,.1); color: var(--mint); }
+    .stage.last { background: rgba(167,139,250,.16); color: #ddd6fe; }
+    .stage .sub { display: block; font-weight: 500; font-size: 11px; color: var(--dim); margin-top: 4px; }
+    .pipe {
+      display: grid; gap: 8px; margin-top: 10px;
+    }
+    .pipe-row { display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: center; }
+    .cells { display: grid; gap: 6px; }
+    .cell {
+      min-height: 42px; border-radius: 10px; background: #0b1520;
+      border: 1px dashed rgba(56,189,248,.25); font-size: 12px; padding: 6px;
+      color: var(--dim);
+    }
+    .cell.on { border-style: solid; border-color: var(--cyan); background: rgba(56,189,248,.16); color: #e0f2fe; }
+    .cell.done { border-color: var(--mint); background: rgba(94,234,212,.1); color: #ccfbf1; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
+    th { color: var(--dim); font-weight: 500; }
+    .file {
+      background: var(--panel-2); border-radius: 14px; padding: 12px 14px; margin: 8px 0;
+      border: 1px solid rgba(255,255,255,.05);
+    }
+    .file h3 { font-size: 15px; margin-bottom: 4px; }
+    .quiz .q { background: var(--panel-2); border-radius: 14px; padding: 12px; margin: 8px 0; }
+    .quiz button { margin: 6px 6px 0 0; background: #243447; color: var(--mist); }
+    .quiz button.correct { background: #14532d; color: #bbf7d0; }
+    .quiz button.wrong { background: #7f1d1d; color: #fecaca; }
+    .score { color: var(--amber); font-size: 18px; }
+    .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; color: var(--mist); }
+    .check input { margin-top: 5px; accent-color: var(--mint); }
+    footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+    @media (max-width: 860px) {
+      .hero, .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .nav { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand"><i></i>SGLang PP · 流水线导读</div>
+      <nav class="nav" aria-label="章节">
+        <a href="#what">是什么</a>
+        <a href="#why">为什么</a>
+        <a href="#ranks">进程图</a>
+        <a href="#layers">切层</a>
+        <a href="#life">请求旅程</a>
+        <a href="#loop">微批次环</a>
+        <a href="#comm">通信</a>
+        <a href="#chunk">动态分块</a>
+        <a href="#code">代码地图</a>
+        <a href="#quiz">自测</a>
+      </nav>
+    </header>
+
+    <section class="hero" id="top">
+      <div>
+        <div class="kicker">Inference-only · 不是训练 1F1B</div>
+        <h1>把模型竖着切开，让长上下文的第一块先往下传</h1>
+        <p>SGLang 的 Pipeline Parallelism（PP）是<strong>推理服务</strong>用的：每一级 GPU 只放一部分 Transformer 层，激活用 P2P 传给下一级。调度器跑的是<strong>微批次事件环</strong>，不是训练里的 1F1B / Zero-Bubble。</p>
+        <p class="muted">这篇页面对着仓库源码讲。你调旋钮，就能看见 rank、层切分、chunk 怎么同时待在不同 stage 上。</p>
+      </div>
+      <aside class="card">
+        <div class="grid-2">
+          <div class="stat"><b>pp_size</b><span>流水线级数，默认 1</span></div>
+          <div class="stat"><b>仅 PP0</b><span>和 Tokenizer / HTTP 说话</span></div>
+          <div class="stat"><b>最后一级</b><span>才做 LM Head + 采样</span></div>
+          <div class="stat"><b>禁投机</b><span>pp_size&gt;1 时 overlap / spec 关闭</span></div>
+        </div>
+      </aside>
+    </section>
+
+    <section id="what">
+      <div class="kicker">01 · 先立规矩</div>
+      <h2>PP 在 SGLang 里到底切了什么</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p><strong>Tensor Parallel（TP）</strong>：同一层的矩阵被切到多张卡，每一步都要集合通信。</p>
+          <p><strong>Pipeline Parallel（PP）</strong>：不同层放到不同卡。跨节点只在 stage 边界传一份激活，更容易和计算重叠。</p>
+          <div class="callout">仓库里没有训练反向。`@DynamicGradMode()` 只包着前向服务循环。扩散 LLM 会强制 `pp_size=1`。</div>
+          <p>入口开关：<span class="path">--pp-size / --pipeline-parallel-size</span>，定义在 <span class="path">python/sglang/srt/server_args.py</span>。</p>
+        </div>
+        <div class="card">
+          <p>点一下，对比「一张卡装全模型」和「四级流水线」。</p>
+          <div class="btn-row">
+            <button type="button" id="modeTp" aria-pressed="false">只看 TP</button>
+            <button type="button" id="modePp" aria-pressed="true">看 PP 切层</button>
+          </div>
+          <div class="stage-row" id="compareStages"></div>
+          <p class="muted" id="compareNote"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="why">
+      <div class="kicker">02 · 为什么上 PP</div>
+      <h2>长上下文的 TTFT：同一条请求的不同 chunk 可以同时在不同级上</h2>
+      <div class="card">
+        <p>KV cache 省的是「重复算过的前缀」，省不了超长输入的<strong>首个 token 等待</strong>。多机大 TP 会被集合通信拖住；PP 只在级与级之间传激活。</p>
+        <p>再叠上 chunked prefill：一条 128K 请求被切成多块，块 0 已经到 PP2 时，块 1 可以在 PP1、块 2 在 PP0。这是官方文档强调的 TTFT 收益，分析见 LMSYS 的 chunked-pipeline 博客。</p>
+        <div class="btn-row">
+          <button type="button" id="chunkPrev" class="ghost">上一拍</button>
+          <button type="button" id="chunkNext">下一拍</button>
+          <button type="button" id="chunkReset" class="ghost">重来</button>
+        </div>
+        <p class="muted">当前拍：<span id="chunkTick">0</span> / 5　·　同一条请求的 3 个 chunk 往下传</p>
+        <div class="pipe" id="chunkPipe"></div>
+      </div>
+    </section>
+
+    <section id="ranks">
+      <div class="kicker">03 · 进程怎么长出来</div>
+      <h2>一张卡一个 Scheduler，rank = tp_size × pp_rank + tp_rank</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>启动时每个 <code>(pp_rank, tp_rank)</code> 一对会拉起一个 scheduler 子进程。全局：</p>
+          <p class="mono">world_size = tp_size × pp_size<br />rank = tp_size × pp_rank + tp_rank</p>
+          <p>PP 通信组按 TP 跨步：TP=2、PP=4、8 卡时，两组分别是 <code>[0,2,4,6]</code> 和 <code>[1,3,5,7]</code>。同一 PP 组里的卡各拿一段层；同一 TP 组里的卡一起切同一段层的矩阵。</p>
+          <p class="muted">源码：<span class="path">python/sglang/srt/distributed/bootstrap.py</span>、<span class="path">parallel_state.py</span>、<span class="path">entrypoints/engine.py</span>。</p>
+        </div>
+        <div class="card">
+          <label class="lab"><span>tp_size</span><span id="tpVal">2</span></label>
+          <input id="tpSize" type="range" min="1" max="8" value="2" />
+          <label class="lab"><span>pp_size</span><span id="ppVal">4</span></label>
+          <input id="ppSize" type="range" min="1" max="8" value="4" />
+          <p id="rankSummary" class="muted"></p>
+          <table><thead><tr><th>GPU rank</th><th>pp_rank</th><th>tp_rank</th><th>角色</th></tr></thead><tbody id="rankTable"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="layers">
+      <div class="kicker">04 · 模型怎么切开</div>
+      <h2>get_pp_indices + make_layers + PPMissingLayer</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>默认尽量均分层数；除不尽时<strong>多出来的层给最后 remainder 级</strong>。文档建议大模型把较大的那一块放在更高的 PP rank，例如 DeepSeek-V3.1 用 <code>SGLANG_PP_LAYER_PARTITION=15,15,15,16</code> 而不是 <code>16,15,15,15</code>。</p>
+          <p>Qwen2 的标准写法（多数模型一个样）：</p>
+          <ul>
+            <li>PP0：真正的 <code>embed_tokens</code>，其余级是 <code>PPMissingLayer</code></li>
+            <li>中间级：吃 <code>pp_proxy_tensors["hidden_states"]</code> / <code>residual</code>，只跑 <code>[start_layer, end_layer)</code></li>
+            <li>最后一级：<code>RMSNorm</code> + LM Head，返回 hidden，再采样</li>
+          </ul>
+          <p class="muted"><span class="path">distributed/utils.py :: get_pp_indices</span> · <span class="path">utils/common.py :: make_layers</span> · <span class="path">layers/utils/common.py :: PPMissingLayer</span> · <span class="path">models/qwen2.py</span></p>
+        </div>
+        <div class="card">
+          <label class="lab"><span>总层数</span><span id="nLayerVal">61</span></label>
+          <input id="nLayers" type="range" min="4" max="80" value="61" />
+          <label class="lab"><span>pp_size</span><span id="ppLayerVal">4</span></label>
+          <input id="ppLayers" type="range" min="1" max="8" value="4" />
+          <label class="lab" for="partStr"><span>可选：SGLANG_PP_LAYER_PARTITION</span></label>
+          <input id="partStr" type="text" placeholder="例如 15,15,15,16 留空则用默认算法" />
+          <p id="partErr" class="muted"></p>
+          <div class="stage-row" id="layerStages"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="life">
+      <div class="kicker">05 · 一条请求怎么走</div>
+      <h2>Tokenizer 只认识 PP0；采样只发生在最后一级；结果再绕回 PP0</h2>
+      <div class="card">
+        <div class="btn-row">
+          <button type="button" id="lifePrev" class="ghost">上一步</button>
+          <button type="button" id="lifeNext">下一步</button>
+          <button type="button" id="lifeReset" class="ghost">从头</button>
+        </div>
+        <p><strong id="lifeTitle"></strong></p>
+        <p id="lifeBody"></p>
+        <p class="muted" id="lifeFile"></p>
+        <div class="stage-row" id="lifeStages"></div>
+      </div>
+    </section>
+
+    <section id="loop">
+      <div class="kicker">06 · 心脏：event_loop_pp</div>
+      <h2>每个 stage 按同一顺序转微批次，async send、sync recv</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p><code>pp_loop_size = pp_size + pp_async_batch_depth</code>。每个槽位有自己的 <code>mbs / running_mbs / last_mbs</code>。</p>
+          <p>一圈里对 <code>mb_id</code> 做的事（见 <code>event_loop_pp</code> 文档字符串）：</p>
+          <ol>
+            <li>recv 请求（PP0 来自 Tokenizer ZMQ，其它级来自上一级 pyobj）</li>
+            <li>非末级 async 把请求转给下一级</li>
+            <li><code>get_next_batch_to_run</code> 编微批</li>
+            <li>recv 上一级的 <code>PPProxyTensors</code></li>
+            <li><code>_pp_launch_batch</code> 在 GPU 上跑本级</li>
+            <li>处理<strong>上一个</strong>微批的结果（和当前 GPU 计算重叠）</li>
+            <li>非末级把 proxy 发给下一级；末级把 token 绕回 PP0</li>
+          </ol>
+          <div class="callout">注释写明：async send + sync recv，避免不同步，又尽量少挡 CPU。 <code>pp_async_batch_depth</code> 用来在最后一级缓冲输出，减轻末级拖后腿。</div>
+        </div>
+        <div class="card">
+          <label class="lab"><span>pp_size</span><span id="loopPpVal">4</span></label>
+          <input id="loopPp" type="range" min="2" max="6" value="4" />
+          <label class="lab"><span>pp_async_batch_depth</span><span id="loopDepthVal">0</span></label>
+          <input id="loopDepth" type="range" min="0" max="2" value="0" />
+          <p class="mono" id="loopFormula"></p>
+          <div class="btn-row">
+            <button type="button" id="loopStep">前进一步</button>
+            <button type="button" id="loopReset" class="ghost">重置</button>
+          </div>
+          <p class="muted" id="loopNow"></p>
+          <table>
+            <thead><tr><th>动作</th><th>谁做</th></tr></thead>
+            <tbody id="loopActs"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="comm">
+      <div class="kicker">07 · 级与级之间传什么</div>
+      <h2>三条管道：CPU 请求、GPU 激活、末级→PP0 的 token</h2>
+      <div class="grid-3">
+        <div class="card">
+          <h3>1. Python 对象</h3>
+          <p><code>_pp_send_pyobj_to_next_stage</code>：已分词的请求、PD 共识 ID。CPU / gloo。只有 <code>attn_tp_rank==0</code> 且 <code>attn_cp_rank==0</code> 做 PP P2P，组内再 <code>broadcast_pyobj</code>。</p>
+        </div>
+        <div class="card">
+          <h3>2. Proxy 张量</h3>
+          <p><code>PPProxyTensors.tensors</code> 通常是 <code>hidden_states</code>、<code>residual</code>；DeepSeek DSA 中间级还可能带 <code>topk_indices</code>。NCCL P2P，<code>msg_type="proxy"</code>。</p>
+        </div>
+        <div class="card">
+          <h3>3. 输出环</h3>
+          <p>最后一级采样 <code>next_token_ids</code>（及 logprob），经 <code>last_rank_comm_queue</code> 回到 PP0，PP0 才 <code>process_batch_result</code> 并推给 Detokenizer。</p>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:12px"><span class="path">forward_batch_info.py :: PPProxyTensors</span> · <span class="path">parallel_state.py :: send_tensor_dict / recv_tensor_dict / P2PWork</span> · <span class="path">tp_worker.py :: forward_batch_generation</span></p>
+      <div class="warn">中间级不采样：<code>tp_worker</code> 在非 last rank 返回 <code>GenerationBatchResult(pp_hidden_states_proxy_tensors=...)</code>。TokenizerManager 完全不知道 PP，ZMQ 只接到 PP0∧TP0∧CP0。</div>
+    </section>
+
+    <section id="chunk">
+      <div class="kicker">08 · 动态分块为什么存在</div>
+      <h2>同样 chunk 长度，前缀越长注意力越慢，气泡会沿流水线放大</h2>
+      <div class="grid-2">
+        <div class="card">
+          <p>固定 chunk 在大 <code>pp_size</code> 上容易对不齐。目标是让</p>
+          <p class="mono">Runtime(L + next) − Runtime(L) ≈ Runtime(初始 chunk)</p>
+          <p>用二次曲线拟合累计时间，反解 next。预测值再向下对齐到 <code>max(page_size, 64)</code> 的倍数。<code>SGLANG_DYNAMIC_CHUNKING_SMOOTH_FACTOR</code> 默认 0.75：1 完全跟模型走，0 退化成固定块。</p>
+          <p>Profiling 只在 PP0 跑，再广播系数。实现：<span class="path">scheduler_pp_mixin.py :: ChunkSizePredictor</span>、<code>profile_and_init_predictor</code>。</p>
+        </div>
+        <div class="card">
+          <label class="lab"><span>前缀 L（示意）</span><span id="Lval">4096</span></label>
+          <input id="prefL" type="range" min="0" max="65536" step="512" value="4096" />
+          <label class="lab"><span>初始 chunk</span><span id="C0val">12288</span></label>
+          <input id="c0" type="range" min="1024" max="24576" step="512" value="12288" />
+          <label class="lab"><span>smooth</span><span id="Sval">0.75</span></label>
+          <input id="smooth" type="range" min="0" max="100" value="75" />
+          <p id="dynNote" class="muted"></p>
+          <p class="mono" id="dynOut"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="code">
+      <div class="kicker">09 · 对着仓库读</div>
+      <h2>推荐阅读顺序（勾完你就摸过主干）</h2>
+      <div class="card">
+        <label class="check"><input type="checkbox" /> <span><span class="path">docs_new/docs/advanced_features/pipeline_parallelism.mdx</span> 动机、动态分块调参、H20 案例</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/server_args.py</span> <code>--pp-size</code>、<code>--pp-async-batch-depth</code>、<code>--enable-dynamic-chunking</code>；<code>pp_size&gt;1</code> 断言关掉 overlap 和 speculative</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/distributed/bootstrap.py</span> + <span class="path">parallel_state.py</span> world rank 与 PP group</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/distributed/utils.py</span> <code>get_pp_indices</code></span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/utils/common.py</span> <code>make_layers</code>；<span class="path">layers/utils/common.py</span> <code>PPMissingLayer</code></span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/models/qwen2.py</span> 首 / 中 / 末级 <code>forward</code> 范本</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/model_executor/forward_batch_info.py</span> <code>PPProxyTensors</code></span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/managers/tp_worker.py</span> last rank 采样，其它 rank 只回 proxy</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/managers/scheduler_pp_mixin.py</span> <code>event_loop_pp</code> / PD 两个变体 / <code>ChunkSizePredictor</code> —— 最高杠杆</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">python/sglang/srt/managers/scheduler.py</span> <code>dispatch_event_loop</code>：<code>pp_size&gt;1</code> 走进 PP 环</span></label>
+        <label class="check"><input type="checkbox" /> <span><span class="path">request_receiver.py</span> + <span class="path">ipc_channels.py</span> 只有 rank zero 接 Tokenizer</span></label>
+        <p class="muted">测试入口：<span class="path">test/registered/pp/</span>、<span class="path">test/registered/disaggregation/test_disaggregation_pp.py</span>、<span class="path">test/manual/chunked_prefill/test_scripted_pp.py</span>。</p>
+      </div>
+
+      <div class="file">
+        <h3>dispatch 怎么进 PP 环</h3>
+        <p class="mono">scheduler.py :: dispatch_event_loop<br />pp_size&gt;1 且非 PD → event_loop_pp()<br />PD prefill → event_loop_pp_disagg_prefill()<br />PD decode → event_loop_pp_disagg_decode()</p>
+      </div>
+      <div class="file">
+        <h3>打开时请同时记住的禁区</h3>
+        <p>投机解码、overlap schedule、部分 CP / PD-Mux / elastic EP / DWDP / 部分 HiCache 与 PP 互斥或未接好。PD+PP 的用户文档仍写着 “To be added”，但代码环已经在 mixin 里。</p>
+      </div>
+    </section>
+
+    <section id="quiz">
+      <div class="kicker">10 · 合上编辑器考自己</div>
+      <h2>七道题，对应上面每一段主干</h2>
+      <div class="card quiz" id="quizBox"></div>
+      <p class="score" id="quizScore"></p>
+    </section>
+
+    <section>
+      <div class="kicker">带走的心智模型</div>
+      <div class="card">
+        <h2>Tokenizer → PP0 → … → 末级采样 → token 绕回 PP0</h2>
+        <p>每一级只持有自己的层和对应 KV。微批次槽位按 <code>pp_size + async_depth</code> 旋转。激活走 GPU P2P，请求走 CPU pyobj。长上下文靠 chunk 同时趴在不同级上缩短 TTFT。</p>
+        <p>下一步请直接打开 <span class="path">python/sglang/srt/managers/scheduler_pp_mixin.py</span> 的 <code>event_loop_pp</code>，对着本页第 06 节一行一行跟。</p>
+      </div>
+    </section>
+
+    <footer>
+      层切分计算器复刻 <code>get_pp_indices</code> 的默认算法与 <code>SGLANG_PP_LAYER_PARTITION</code>。动态分块数字是教学示意，不是 <code>ChunkSizePredictor</code> 的逐系数复现。
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      function getPpIndices(n, rank, pp, parts) {
+        if (parts) {
+          var start = 0;
+          for (var i = 0; i < rank; i += 1) start += parts[i];
+          return [start, start + parts[rank]];
+        }
+        var base = Math.floor(n / pp);
+        var rem = n % pp;
+        if (rank >= pp - rem) {
+          var without = pp - rem;
+          var s = rank * (base + 1) - without;
+          return [s, s + base + 1];
+        }
+        return [rank * base, rank * base + base];
+      }
+
+      function paintCompare(ppMode) {
+        var row = document.getElementById("compareStages");
+        row.innerHTML = "";
+        if (!ppMode) {
+          var el = document.createElement("div");
+          el.className = "stage last";
+          el.innerHTML = "一张（逻辑）全模型<span class=\"sub\">每层都在，TP 横切矩阵</span>";
+          row.appendChild(el);
+          document.getElementById("compareNote").textContent = "TP-only：每个 TP 组都看见完整深度。跨节点集合通信更密。";
+          return;
+        }
+        ["PP0 词嵌入+前几层", "PP1 中间层", "PP2 中间层", "PP3 末层+Norm+采样"].forEach(function (t, i) {
+          var el = document.createElement("div");
+          el.className = "stage " + (i === 0 ? "first" : i === 3 ? "last" : "mid");
+          el.innerHTML = t + "<span class=\"sub\">只存自己的 KV</span>";
+          row.appendChild(el);
+        });
+        document.getElementById("compareNote").textContent = "PP：深度切开。边界上传 hidden/residual。末级才出 token。";
+      }
+      document.getElementById("modeTp").addEventListener("click", function () {
+        this.setAttribute("aria-pressed", "true");
+        document.getElementById("modePp").setAttribute("aria-pressed", "false");
+        paintCompare(false);
+      });
+      document.getElementById("modePp").addEventListener("click", function () {
+        this.setAttribute("aria-pressed", "true");
+        document.getElementById("modeTp").setAttribute("aria-pressed", "false");
+        paintCompare(true);
+      });
+      paintCompare(true);
+
+      var chunkTick = 0;
+      var chunkPlan = [
+        ["C0 在 PP0 嵌入+前层", "", "", ""],
+        ["C1 进 PP0", "C0 到 PP1", "", ""],
+        ["C2 进 PP0", "C1 到 PP1", "C0 到 PP2", ""],
+        ["", "C2 到 PP1", "C1 到 PP2", "C0 到 PP3 采样前的 hidden"],
+        ["", "", "C2 到 PP2", "C1 到 PP3"],
+        ["", "", "", "C2 到 PP3 · 首 token 可以更早出现"]
+      ];
+      function paintChunk() {
+        document.getElementById("chunkTick").textContent = String(chunkTick);
+        var box = document.getElementById("chunkPipe");
+        box.innerHTML = "";
+        ["PP0", "PP1", "PP2", "PP3"].forEach(function (name, i) {
+          var row = document.createElement("div");
+          row.className = "pipe-row";
+          var label = document.createElement("div");
+          label.textContent = name;
+          var cell = document.createElement("div");
+          var txt = chunkPlan[chunkTick][i];
+          cell.className = "cell" + (txt ? " on" : "");
+          cell.textContent = txt || "（空闲 / 等上一级）";
+          row.appendChild(label);
+          row.appendChild(cell);
+          box.appendChild(row);
+        });
+      }
+      document.getElementById("chunkNext").addEventListener("click", function () {
+        chunkTick = Math.min(chunkPlan.length - 1, chunkTick + 1);
+        paintChunk();
+      });
+      document.getElementById("chunkPrev").addEventListener("click", function () {
+        chunkTick = Math.max(0, chunkTick - 1);
+        paintChunk();
+      });
+      document.getElementById("chunkReset").addEventListener("click", function () {
+        chunkTick = 0;
+        paintChunk();
+      });
+      paintChunk();
+
+      function paintRanks() {
+        var tp = Number(document.getElementById("tpSize").value);
+        var pp = Number(document.getElementById("ppSize").value);
+        document.getElementById("tpVal").textContent = String(tp);
+        document.getElementById("ppVal").textContent = String(pp);
+        var world = tp * pp;
+        document.getElementById("rankSummary").textContent =
+          "world_size=" + world + "。PP 组数 = tp_size = " + tp + "（每组 pp_size=" + pp + " 张卡，各持一段层）。";
+        var tb = document.getElementById("rankTable");
+        tb.innerHTML = "";
+        for (var r = 0; r < world; r += 1) {
+          var ppRank = Math.floor(r / tp);
+          var tpRank = r % tp;
+          var role = ppRank === 0 ? "接请求 / 嵌入" : ppRank === pp - 1 ? "Norm + 采样" : "中间层";
+          var tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + r + "</td><td>" + ppRank + "</td><td>" + tpRank + "</td><td>" + role + "</td>";
+          tb.appendChild(tr);
+        }
+      }
+      document.getElementById("tpSize").addEventListener("input", paintRanks);
+      document.getElementById("ppSize").addEventListener("input", paintRanks);
+      paintRanks();
+
+      function parseParts(str, pp, n) {
+        var t = str.trim();
+        if (!t) return { parts: null, err: "" };
+        var parts = t.split(",").map(function (x) { return Number(x.trim()); });
+        if (parts.some(function (x) { return !Number.isFinite(x) || x <= 0; })) {
+          return { parts: null, err: "分区必须是正整数，用逗号分隔。" };
+        }
+        if (parts.length !== pp) return { parts: null, err: "段数必须等于 pp_size=" + pp + "。" };
+        var s = parts.reduce(function (a, b) { return a + b; }, 0);
+        if (s !== n) return { parts: null, err: "各段之和=" + s + "，对不上总层数 " + n + "。" };
+        return { parts: parts, err: "" };
+      }
+      function paintLayers() {
+        var n = Number(document.getElementById("nLayers").value);
+        var pp = Number(document.getElementById("ppLayers").value);
+        document.getElementById("nLayerVal").textContent = String(n);
+        document.getElementById("ppLayerVal").textContent = String(pp);
+        var parsed = parseParts(document.getElementById("partStr").value, pp, n);
+        document.getElementById("partErr").textContent = parsed.err || (parsed.parts ? "使用环境变量分区。" : "使用默认：余数层给最后几级。");
+        if (parsed.err) return;
+        var box = document.getElementById("layerStages");
+        box.innerHTML = "";
+        for (var r = 0; r < pp; r += 1) {
+          var se = getPpIndices(n, r, pp, parsed.parts);
+          var el = document.createElement("div");
+          el.className = "stage " + (r === 0 ? "first" : r === pp - 1 ? "last" : "mid");
+          var extra = r === 0 ? " + embed" : r === pp - 1 ? " + norm/lm" : "";
+          el.innerHTML = "PP" + r + extra + "<span class=\"sub\">layers [" + se[0] + ", " + se[1] + ") · " + (se[1] - se[0]) + " 层</span>";
+          box.appendChild(el);
+        }
+      }
+      ["nLayers", "ppLayers", "partStr"].forEach(function (id) {
+        document.getElementById(id).addEventListener("input", paintLayers);
+      });
+      paintLayers();
+
+      var lifeSteps = [
+        {
+          title: "HTTP 进 TokenizerManager",
+          body: "Tokenizer 完全不感知 PP。它把 TokenizedGenerateReqInput 发到唯一的 scheduler ZMQ。",
+          file: "tokenizer_manager.py · ipc_channels.py（is_rank_zero 才建套接字）",
+          lit: [1, 0, 0, 0]
+        },
+        {
+          title: "只有 PP0 从套接字拉请求",
+          body: "request_receiver 在 PP0 取请求；其它 PP rank 通过上一级的 pyobj P2P 拿到同一批请求，保证各 stage 调度顺序一致。",
+          file: "scheduler_components/request_receiver.py",
+          lit: [1, 0, 0, 0]
+        },
+        {
+          title: "请求对象沿 PP 链往下传",
+          body: "非末级 async_send 请求列表。P2PWork 先拿在手里，真正 wait 推迟到 _pp_commit_comm_work。",
+          file: "scheduler_pp_mixin.py :: _pp_send_pyobj_to_next_stage",
+          lit: [1, 1, 1, 0]
+        },
+        {
+          title: "PP0 做嵌入，中间级吃 proxy",
+          body: "Qwen2Model.forward：first rank 从 input_ids 嵌入；否则 assert pp_proxy_tensors，取出 hidden_states / residual，只跑本段 layers。",
+          file: "models/qwen2.py :: forward",
+          lit: [1, 1, 1, 0]
+        },
+        {
+          title: "末级 Norm + 采样",
+          body: "tp_worker.forward_batch_generation 在 is_last_rank 上 sample next_token_ids；中间级只封装 PPProxyTensors。",
+          file: "tp_worker.py · model_runner.forward",
+          lit: [0, 0, 0, 1]
+        },
+        {
+          title: "token 绕回 PP0，再进 Detokenizer",
+          body: "输出 dict 走 ring 回第一级。PP0 process_batch_result、更新 KV 视图、stream_output。用户看见的流式文本从这里出去。",
+          file: "scheduler_pp_mixin.py :: _pp_send_recv_and_preprocess_output_tensors",
+          lit: [1, 0, 0, 1]
+        }
+      ];
+      var lifeI = 0;
+      function paintLife() {
+        var s = lifeSteps[lifeI];
+        document.getElementById("lifeTitle").textContent = (lifeI + 1) + " / " + lifeSteps.length + " · " + s.title;
+        document.getElementById("lifeBody").textContent = s.body;
+        document.getElementById("lifeFile").textContent = "对着读：" + s.file;
+        var row = document.getElementById("lifeStages");
+        row.innerHTML = "";
+        ["Tokenizer/HTTP", "PP0", "PPi", "PP last"].forEach(function (name, i) {
+          var el = document.createElement("div");
+          el.className = "stage " + (s.lit[i] ? (i === 3 ? "last" : "first") : "mid");
+          if (!s.lit[i]) el.style.opacity = "0.35";
+          el.textContent = name;
+          row.appendChild(el);
+        });
+      }
+      document.getElementById("lifeNext").addEventListener("click", function () {
+        lifeI = Math.min(lifeSteps.length - 1, lifeI + 1);
+        paintLife();
+      });
+      document.getElementById("lifePrev").addEventListener("click", function () {
+        lifeI = Math.max(0, lifeI - 1);
+        paintLife();
+      });
+      document.getElementById("lifeReset").addEventListener("click", function () {
+        lifeI = 0;
+        paintLife();
+      });
+      paintLife();
+
+      var loopMb = 0;
+      function paintLoop() {
+        var pp = Number(document.getElementById("loopPp").value);
+        var depth = Number(document.getElementById("loopDepth").value);
+        document.getElementById("loopPpVal").textContent = String(pp);
+        document.getElementById("loopDepthVal").textContent = String(depth);
+        var size = pp + depth;
+        document.getElementById("loopFormula").textContent = "pp_loop_size = " + pp + " + " + depth + " = " + size;
+        document.getElementById("loopNow").textContent =
+          "正在看 mb_id=" + loopMb + "。next_mb_id=" + ((loopMb + 1) % size) +
+          "，next_first_rank_mb_id=(mb_id+pp_size)%loop = " + ((loopMb + pp) % size) + "（末级结果绕回 PP0 用的槽）。";
+        var acts = [
+          ["recv_requests / process_input_requests", "PP0 来自 ZMQ，其它级来自上一级"],
+          ["async 发送请求到下一级", "非 last rank"],
+          ["get_next_batch_to_run → mbs[mb_id]", "每一级自己编，但请求顺序已被对齐"],
+          ["_pp_recv_proxy_tensors", "PP0 没有上一级激活；中间/末级收 hidden"],
+          ["_pp_launch_batch", "GPU 前向；可与处理上一微批 CPU 重叠"],
+          ["_pp_process_batch_result(mbs[next_mb_id])", "处理上一槽的结果"],
+          ["send proxy 或 send output", "中间→下一级；末级→PP0"]
+        ];
+        var tb = document.getElementById("loopActs");
+        tb.innerHTML = "";
+        acts.forEach(function (a) {
+          var tr = document.createElement("tr");
+          tr.innerHTML = "<td>" + a[0] + "</td><td>" + a[1] + "</td>";
+          tb.appendChild(tr);
+        });
+      }
+      document.getElementById("loopPp").addEventListener("input", function () { loopMb = 0; paintLoop(); });
+      document.getElementById("loopDepth").addEventListener("input", function () { loopMb = 0; paintLoop(); });
+      document.getElementById("loopStep").addEventListener("click", function () {
+        var size = Number(document.getElementById("loopPp").value) + Number(document.getElementById("loopDepth").value);
+        loopMb = (loopMb + 1) % size;
+        paintLoop();
+      });
+      document.getElementById("loopReset").addEventListener("click", function () { loopMb = 0; paintLoop(); });
+      paintLoop();
+
+      function paintDyn() {
+        var L = Number(document.getElementById("prefL").value);
+        var c0 = Number(document.getElementById("c0").value);
+        var sm = Number(document.getElementById("smooth").value) / 100;
+        document.getElementById("Lval").textContent = String(L);
+        document.getElementById("C0val").textContent = String(c0);
+        document.getElementById("Sval").textContent = sm.toFixed(2);
+        var raw = Math.max(256, Math.round(c0 * c0 / (c0 + 0.35 * L)));
+        var mixed = Math.round(sm * raw + (1 - sm) * c0);
+        var aligned = Math.max(64, Math.floor(mixed / 64) * 64);
+        var floor = Math.floor(c0 / 4 / 64) * 64;
+        aligned = Math.max(aligned, floor || 64);
+        document.getElementById("dynOut").textContent = "示意 next_chunk ≈ " + aligned + "  （已按 64 对齐，且不小于初始块的 1/4）";
+        document.getElementById("dynNote").textContent = L === 0
+          ? "前缀为 0 时接近初始块。真实预测器在 PP0 上对一串 ITL 做二次拟合。"
+          : "L 变大，注意力更贵，next 应变小，好让各级运行时间对齐、少气泡。";
+      }
+      ["prefL", "c0", "smooth"].forEach(function (id) {
+        document.getElementById(id).addEventListener("input", paintDyn);
+      });
+      paintDyn();
+
+      var questions = [
+        { q: "SGLang 的 PP 主要服务哪一类工作？", options: ["完整训练 1F1B", "推理服务的层切分 + 微批次环", "只在 CPU 上做流水线"], a: 1 },
+        { q: "谁和 Tokenizer / HTTP 直接通信？", options: ["每一级 PP", "只有 PP0（且 TP0/CP0）", "只有最后一级"], a: 1 },
+        { q: "中间 stage 的 forward 返回什么？", options: ["next_token_ids", "PPProxyTensors（hidden/residual）", "完整 logits 给所有 rank"], a: 1 },
+        { q: "pp_loop_size 等于？", options: ["pp_size + pp_async_batch_depth", "tp_size × pp_size", "永远等于 1"], a: 0 },
+        { q: "默认切层时，除不尽的余数层给谁？", options: ["第一级", "最后 remainder 级", "随机"], a: 1 },
+        { q: "pp_size > 1 时，下面哪项会被禁止？", options: ["chunked prefill", "投机解码 / overlap schedule", "多机启动"], a: 1 },
+        { q: "全局 rank 公式是？", options: ["pp_size × tp_rank + pp_rank", "tp_size × pp_rank + tp_rank", "gpu_id 原样当 rank"], a: 1 }
+      ];
+      var answers = new Array(questions.length).fill(null);
+      var box = document.getElementById("quizBox");
+      function score() {
+        var done = answers.filter(function (x) { return x !== null; }).length;
+        var ok = answers.filter(function (x, i) { return x === questions[i].a; }).length;
+        document.getElementById("quizScore").textContent = done === 0 ? "还没作答。" : "已答 " + done + " / " + questions.length + "，对 " + ok + " 题。";
+      }
+      questions.forEach(function (item, qi) {
+        var q = document.createElement("div");
+        q.className = "q";
+        var p = document.createElement("p");
+        p.textContent = (qi + 1) + ". " + item.q;
+        q.appendChild(p);
+        item.options.forEach(function (opt, oi) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = opt;
+          b.addEventListener("click", function () {
+            answers[qi] = oi;
+            Array.from(q.querySelectorAll("button")).forEach(function (el, idx) {
+              el.className = "";
+              if (idx === item.a) el.className = "correct";
+              else if (idx === oi && oi !== item.a) el.className = "wrong";
+            });
+            score();
+          });
+          q.appendChild(b);
+        });
+        box.appendChild(q);
+      });
+      score();
+
+      var links = document.querySelectorAll(".nav a");
+      var sections = Array.from(links).map(function (a) { return document.querySelector(a.getAttribute("href")); });
+      function mark() {
+        var y = window.scrollY + 120;
+        var cur = 0;
+        sections.forEach(function (sec, i) { if (sec && sec.offsetTop <= y) cur = i; });
+        links.forEach(function (a, i) { a.classList.toggle("active", i === cur); });
+      }
+      window.addEventListener("scroll", mark, { passive: true });
+      mark();
+    })();
+  </script>
+</body>
+</html>
